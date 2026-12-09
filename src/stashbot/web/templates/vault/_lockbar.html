@@ -1,0 +1,10 @@
+<div class="vault-bar">
+  <h1>{{ heading }}</h1>
+  {% if unlocked %}
+  <form method="post" action="/vault/lock" class="actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <span class="lock-info">Sperrt automatisch nach Inaktivität</span>
+    <button type="submit">🔒 Sperren</button>
+  </form>
+  {% endif %}
+</div>

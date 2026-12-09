@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Vault-Eintrag{% endblock %}
+{% block head %}{% include "vault/_autolock.html" %}{% endblock %}
+{% block content %}
+{% with heading=item.icon ~ " " ~ item.label %}{% include "vault/_lockbar.html" %}{% endwith %}
+<section class="card">
+  {% if item.image %}
+  <img class="vault-preview" src="/vault/items/{{ item.id }}/content" alt="{{ item.label }}">
+  {% elif text is not none %}
+  <pre class="vault-text">{{ text }}</pre>
+  {% elif item.pdf %}
+  <p><a class="button" href="/vault/items/{{ item.id }}/content" target="_blank" rel="noopener noreferrer">PDF anzeigen</a></p>
+  {% else %}
+  <p class="hint">Keine Vorschau für {{ item.mime }} – nur als Download.</p>
+  {% endif %}
+  <dl class="facts">
+    {% if item.title %}<dt>Titel</dt><dd>{{ item.title }}</dd>{% endif %}
+    {% if item.original_name %}<dt>Datei</dt><dd>{{ item.original_name }}</dd>{% endif %}
+    <dt>Eingang</dt><dd>{{ item.when }}</dd>
+    <dt>Art</dt><dd>{{ item.kind }} · {{ item.mime }}</dd>
+    <dt>Größe</dt><dd>{{ item.size }}</dd>
+  </dl>
+  <div class="actions">
+    <a class="button primary" href="/vault/items/{{ item.id }}/content?download=1">Herunterladen</a>
+    <a class="button danger" href="/vault/items/{{ item.id }}/delete">Löschen</a>
+    <a class="button" href="/vault">Zurück</a>
+  </div>
+  <p class="hint">Ein Download liegt danach unverschlüsselt auf deinem Gerät.</p>
+</section>
+{% endblock %}

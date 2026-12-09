@@ -79,13 +79,13 @@ code { font-size: 0.9em; background: var(--surface-2); padding: 0.05em 0.3em; bo
 .logout { margin-left: auto; }
 .nav-bottom {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   background: var(--surface); border-top: 1px solid var(--border);
   padding-bottom: env(safe-area-inset-bottom);
 }
 .nav-bottom a {
   display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 0.45rem 0 0.5rem; font-size: 0.72rem; color: var(--text-2); text-decoration: none;
+  padding: 0.45rem 0 0.5rem; font-size: 0.68rem; color: var(--text-2); text-decoration: none;
 }
 .nav-bottom a span { font-size: 1.2rem; }
 .nav-bottom a[aria-current="page"] { color: var(--accent); font-weight: 600; }
@@ -237,6 +237,36 @@ input[type="color"] { padding: 0.15rem; height: 40px; }
 .cat-list .form { margin-top: 0.8rem; }
 .cat-meta { color: var(--text-2); font-size: 0.85rem; }
 .archived { opacity: 0.65; }
+
+/* --- vault --------------------------------------------------------------------------------- */
+.vault-bar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
+.vault-bar h1 { margin: 0.2rem 0; }
+.lock-info { color: var(--text-2); font-size: 0.85rem; }
+.gallery {
+  list-style: none; padding: 0; margin: 1rem 0 0;
+  display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+.gallery a {
+  display: grid; grid-template-rows: auto auto 1fr; align-content: start; gap: 0.3rem;
+  text-decoration: none; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 0.4rem; height: 100%;
+}
+.gallery a:hover { border-color: var(--accent); }
+.thumb {
+  width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: grid;
+  place-items: center; background: var(--surface-2); font-size: 2.2rem;
+}
+.gallery .g-label { font-size: 0.85rem; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery .g-meta { font-size: 0.75rem; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vault-preview { max-width: 100%; max-height: 70vh; border-radius: 8px; border: 1px solid var(--border); display: block; }
+.vault-text {
+  white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 8px;
+  padding: 0.8rem; max-height: 60vh; overflow: auto; font-size: 0.9rem;
+}
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0.8rem 0; font-size: 0.9rem; }
+.facts dt { color: var(--text-2); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
 
 @media (forced-colors: active) {
   .chart .s-income, .chart .s-expense { fill: CanvasText; }

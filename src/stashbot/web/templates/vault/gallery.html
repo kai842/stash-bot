@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Vault{% endblock %}
+{% block head %}{% include "vault/_autolock.html" %}{% endblock %}
+{% block content %}
+{% with heading="🔓 Vault" %}{% include "vault/_lockbar.html" %}{% endwith %}
+{% if items %}
+<p class="hint">{{ items | length }} Einträge</p>
+<ul class="gallery">
+  {% for item in items %}
+  <li>
+    <a href="/vault/items/{{ item.id }}">
+      {% if item.ok and item.thumb %}
+      <img class="thumb" src="/vault/items/{{ item.id }}/thumb" alt="" loading="lazy">
+      {% else %}
+      <span class="thumb" aria-hidden="true">{{ item.icon }}</span>
+      {% endif %}
+      <span class="g-label">{{ item.label }}</span>
+      {% if item.ok %}<span class="g-meta">{{ item.when }} · {{ item.size }}</span>{% endif %}
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty">Noch nichts im Vault. Im Bot <code>/private</code> senden oder eine Nachricht mit <code>#private</code> ablegen.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Vault-Eintrag löschen{% endblock %}
+{% block head %}{% include "vault/_autolock.html" %}{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Endgültig löschen?</h1>
+  {% if item.thumb %}<img class="vault-preview" src="/vault/items/{{ item.id }}/thumb" alt="">{% endif %}
+  <p><strong>{{ item.label }}</strong></p>
+  <p class="alert">Datei, Vorschaubild und Metadaten werden vernichtet. Das lässt sich nicht
+    rückgängig machen – auch nicht mit dem Recovery-Key.</p>
+  <form method="post" action="/vault/items/{{ item.id }}/delete" class="actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="danger">Endgültig löschen</button>
+    <a class="button" href="/vault/items/{{ item.id }}">Abbrechen</a>
+  </form>
+</section>
+{% endblock %}

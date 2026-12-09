@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Vault{% endblock %}
+{% block head %}{% include "vault/_autolock.html" %}{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Vault</h1>
+  <p>{{ message }}</p>
+  <p><a href="/vault">Zur Vault-Übersicht</a></p>
+</section>
+{% endblock %}

@@ -1,0 +1,2 @@
+{# Vault-only partial: reload to the locked page as soon as the idle timeout has passed. #}
+{% if unlocked %}<meta http-equiv="refresh" content="{{ lock_seconds + 2 }};url=/vault">{% endif %}

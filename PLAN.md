@@ -105,6 +105,7 @@ stash-bot/
 │       ├── security.py         # argon2-cffi, Server-Side-Sessions, CSRF, Rate-Limit, Header
 │       ├── charts.py           # SVG-Diagramme
 │       ├── finance/            # routes.py (APIRouter) + data.py (SQL)
+│       ├── vault/              # routes.py, keyring.py (Schlüssel nur im RAM), notify.py
 │       ├── templates/          # Jinja2 (base, login, finance/*, vault/*)
 │       └── static/             # app.css (handgeschrieben), vendor/htmx, sw.js, manifest, icons
 ├── tests/                      # pytest, pytest-asyncio; Fakes für Telegram, Gemini, Clock
@@ -758,11 +759,22 @@ nach Zweck. Die Web-App zeigt dieselben Zahlen mit Diagramm.
   Owner – ein IP-basiertes Limit wäre hinter dem Proxy fälschbar). Origin-Prüfung gegen die eigene
   Adresse und `[web] allowed_origins` (hinter `tailscale serve` die HTTPS-Adresse eintragen;
   `check-config` warnt, wenn die Liste leer ist). Belegdateien werden mit
-  `Content-Security-Policy: sandbox` ausgeliefert, Uploads über den Dateiinhalt erkannt (nicht
+  `Content-Security-Policy: sandbox` ausgeliefert (PDFs inline mit `default-src 'none'`, siehe M7), Uploads über den Dateiinhalt erkannt (nicht
   über Endung oder Content-Type). CSV-Zellen, die mit `= + - @` beginnen, bekommen ein `'`
   (Formel-Injektion). uvicorn läuft ohne Access-Log (Suchbegriffe stehen in URLs).
   `/healthz` ohne Login für Monitoring. Löschen einer Buchung entfernt archivierte Dateien;
   der zugehörige Beleg bleibt als Historie bestehen.
+- **Umsetzungsdetails Web-Vault (M7):** Der Keyring ist ein Dict im RAM; das Cookie
+  `stash_vault` enthält nur ein Zufallstoken, gespeichert wird dessen SHA-256. Ein neues Entsperren
+  ersetzt den alten Eintrag derselben Login-Session; Logout und Login-Rotation sperren. Die Sperre
+  nach Fehlversuchen nutzt einen eigenen Zähler (`auth_attempts.scope = 'vault-unlock'`), getrennt
+  vom Web-Login. Die Telegram-Warnung geht an alle `allowed_chat_ids` und blockiert die Seite nicht
+  (Hintergrund-Task). Auto-Lock im Browser per `<meta http-equiv="refresh">` nach Ablauf der
+  Leerlaufzeit (kein JavaScript nötig), serverseitig per Sweep alle 30 s. Nicht freigegebene Typen
+  werden als `application/octet-stream` mit `attachment` ausgeliefert; PDFs ohne
+  `sandbox`-Direktive (Chrome zeigt PDFs in Sandbox-Dokumenten nicht an), aber mit
+  `default-src 'none'`. „Sperren“ sendet zusätzlich `Clear-Site-Data: "cache"`. Der Service Worker
+  ignoriert `/vault` explizit.
 - Die Web-App ruft **nie** Gemini auf und sendet nichts an Telegram. Die einzige Ausnahme ist die
   Unlock-Warnung (direkter `sendMessage`-Aufruf über httpx mit dem Bot-Token, keine Abhängigkeit
   von PTB).
@@ -902,7 +914,7 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
 - [x] **M6 – Web-Grundlage & Finance-UI:** FastAPI-Factory, Auth, Sessions, CSRF, Header,
   Layout, CSS, PWA, Dashboard, Liste mit FTS, Detail und Bearbeiten, manuelles
   Anlegen, Kategorien, CSV-Export, Status- und Kostenseite.
-- [ ] **M7 – Web-Vault:** Unlock und Keyring, Auto-Lock, Rate-Limit mit Telegram-Warnung,
+- [x] **M7 – Web-Vault:** Unlock und Keyring, Auto-Lock, Rate-Limit mit Telegram-Warnung,
   Galerie mit Thumbnails, Vorschau, Download, Löschen.
 - [ ] **M8 – Betrieb & Doku:** `install.sh`, `update.sh`, `backup.sh`, Units und Timer,
   Anleitung für `tailscale serve`, README (Einrichtung, BotFather, Gemini Paid Tier, Backup und

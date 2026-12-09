@@ -1,16 +1,19 @@
 """FastAPI app factory (PLAN.md §8).
 
-The web app never calls Gemini and never talks to Telegram (vault unlock warning in M7 is the
-only planned exception). It shares the SQLite database (WAL) with the bot process.
+The web app never calls Gemini and never talks to Telegram, except for the warning after a
+failed vault unlock (``web/vault/notify.py``). It shares the SQLite database (WAL) with the bot
+process; the vault database is opened lazily on the first /vault request.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any
@@ -30,6 +33,7 @@ from stashbot.core.db import Database
 from stashbot.core.money import format_cents
 from stashbot.modules.finance.files import FinanceFiles
 from stashbot.modules.finance.repo import FinanceRepo
+from stashbot.modules.vault.store import VaultStore
 from stashbot.web.finance.data import FinanceData
 from stashbot.web.security import (
     COOKIE_NAME,
@@ -43,6 +47,8 @@ from stashbot.web.security import (
     security_headers,
     verify_password,
 )
+from stashbot.web.vault.keyring import VaultKeyring, VaultLockedError
+from stashbot.web.vault.notify import BackgroundSender, Notifier, notifier_from
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +57,16 @@ STATIC_DIR = HERE / "static"
 TEMPLATE_DIR = HERE / "templates"
 MAX_BODY_BYTES = 25 * 1024 * 1024
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+SWEEP_SECONDS = 30
+# Overwrite (not setdefault) on every /vault response: nothing decrypted may end up in a cache.
+VAULT_HEADERS = {
+    "Cache-Control": "no-store, max-age=0",
+    "Pragma": "no-cache",
+    "Expires": "0",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
 
 
 @dataclass
@@ -58,8 +74,29 @@ class WebState:
     settings: Settings
     clock: Clock
     templates: Jinja2Templates
+    keyring: VaultKeyring
+    sender: BackgroundSender
     db: Database | None = None
     owns_db: bool = False
+    vault: VaultStore | None = None
+    _vault_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    async def vault_store(self) -> VaultStore:
+        async with self._vault_lock:
+            if self.vault is None:
+                storage = self.settings.storage
+                self.vault = await VaultStore.open(
+                    storage.vault_db_path, storage.vault_blob_dir, self.clock
+                )
+            return self.vault
+
+    async def close_vault(self) -> None:
+        if self.vault is not None:
+            await self.vault.close()
+            self.vault = None
+
+    def limiter_for(self, scope: str) -> LoginLimiter:
+        return LoginLimiter(self.database, self.clock, scope)
 
     @property
     def database(self) -> Database:
@@ -175,10 +212,35 @@ def render(request: Request, name: str, status_code: int = 200, **context: Any) 
 
 
 def create_app(
-    settings: Settings, *, db: Database | None = None, clock: Clock | None = None
+    settings: Settings,
+    *,
+    db: Database | None = None,
+    clock: Clock | None = None,
+    notifier: Notifier | None = None,
 ) -> FastAPI:
-    """``db`` is injected by tests; in production the lifespan migrates and opens it."""
-    web_state = WebState(settings, clock or SystemClock(), _templates(), db, owns_db=db is None)
+    """``db``, ``clock`` and ``notifier`` are injected by tests; in production the lifespan
+    migrates and opens the database and the notifier talks to the Telegram Bot API."""
+    the_clock = clock or SystemClock()
+    keyring = VaultKeyring(
+        the_clock,
+        idle=timedelta(minutes=settings.vault.web_idle_lock_minutes),
+        max_age=timedelta(minutes=settings.vault.web_max_unlock_minutes),
+    )
+    web_state = WebState(
+        settings,
+        the_clock,
+        _templates(),
+        keyring,
+        BackgroundSender(notifier or notifier_from(settings)),
+        db,
+        owns_db=db is None,
+    )
+
+    async def sweep_forever() -> None:
+        while True:
+            await asyncio.sleep(SWEEP_SECONDS)
+            if keyring.sweep():
+                log.info("Vault im Web automatisch gesperrt")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -187,9 +249,16 @@ def create_app(
 
             await migrate(settings)
             web_state.db = await Database.open(settings.storage.core_db_path)
+        sweeper = asyncio.create_task(sweep_forever())
         try:
             yield
         finally:
+            sweeper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sweeper
+            keyring.clear()
+            await web_state.sender.drain()
+            await web_state.close_vault()
             if web_state.owns_db and web_state.db is not None:
                 await web_state.db.close()
 
@@ -227,6 +296,9 @@ def create_app(
             response.headers.setdefault(key, value)
         if request.url.path.startswith("/static/"):
             response.headers["Cache-Control"] = "public, max-age=604800"
+        if request.url.path == "/vault" or request.url.path.startswith("/vault/"):
+            for key, value in VAULT_HEADERS.items():
+                response.headers[key] = value
         return response
 
     @app.exception_handler(LoginRequiredError)
@@ -235,6 +307,14 @@ def create_app(
         if request.headers.get("hx-request"):
             return Response(status_code=401, headers={"HX-Redirect": target})
         return RedirectResponse(target, status_code=303)
+
+    @app.exception_handler(VaultLockedError)
+    async def _vault_locked(request: Request, exc: VaultLockedError) -> Response:
+        if request.headers.get("hx-request"):
+            return Response(status_code=401, headers={"HX-Redirect": "/vault"})
+        if request.method == "GET" and request.url.path.endswith(("/content", "/thumb")):
+            return PlainTextResponse("Vault gesperrt.", status_code=401)
+        return RedirectResponse("/vault", status_code=303)
 
     @app.exception_handler(CsrfError)
     async def _csrf(request: Request, exc: CsrfError) -> Response:
@@ -303,6 +383,9 @@ def create_app(
             )
         await limiter.record(True)
         sessions = web_state.sessions
+        old = await sessions.get(request.cookies.get(COOKIE_NAME))
+        if old is not None:
+            keyring.lock_login(old.id_hash)
         await sessions.delete(request.cookies.get(COOKIE_NAME))  # rotation
         token, _ = await sessions.create(request.headers.get("user-agent"))
         log.info("Web-Login erfolgreich")
@@ -320,12 +403,17 @@ def create_app(
 
     @app.post("/logout")
     async def logout(request: Request, _: CsrfForm) -> Response:
+        session: Session = request.state.session
+        keyring.lock_login(session.id_hash)
         await web_state.sessions.delete(request.cookies.get(COOKIE_NAME))
         response = RedirectResponse("/login", status_code=303)
         response.delete_cookie(COOKIE_NAME, path="/")
+        response.delete_cookie("stash_vault", path="/vault")
         return response
 
     from stashbot.web.finance.routes import router as finance_router
+    from stashbot.web.vault.routes import router as vault_router
 
     app.include_router(finance_router)
+    app.include_router(vault_router)
     return app
