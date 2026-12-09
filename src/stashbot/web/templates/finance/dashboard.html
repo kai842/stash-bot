@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Übersicht{% endblock %}
+{% macro delta(d, invert=false) -%}
+  {%- if d.abs == 0 -%}<span class="delta">± 0 zum Vormonat</span>
+  {%- else -%}
+  {%- set good = (d.abs > 0) != invert -%}
+  <span class="delta {{ 'up' if good else 'down' }}">{{ '▲' if d.abs > 0 else '▼' }}
+    {{ (d.abs if d.abs > 0 else -d.abs) | money(currency) }}{% if d.pct is not none %} ({{ '%+.0f' | format(d.pct) }} %){% endif %}
+    zum Vormonat</span>
+  {%- endif -%}
+{%- endmacro %}
+{% block content %}
+<div class="month-switch">
+  <a href="/?month={{ prev_month }}" aria-label="Vormonat">◀</a>
+  <h1>{{ month_title }}</h1>
+  <a href="/?month={{ next_month }}" aria-label="Folgemonat">▶</a>
+</div>
+
+{% if open_review %}
+<p class="notice">📋 {{ open_review }} Beleg(e) warten im Telegram-Review auf deine Bestätigung.</p>
+{% endif %}
+
+<section class="tiles" aria-label="Kennzahlen">
+  <div class="tile">
+    <span class="tile-label">Einnahmen</span>
+    <span class="tile-value">{{ summary.income | money(currency) }}</span>
+    {{ delta(deltas.income) }}
+  </div>
+  <div class="tile">
+    <span class="tile-label">Ausgaben</span>
+    <span class="tile-value">{{ summary.expense | money(currency) }}</span>
+    {{ delta(deltas.expense, invert=true) }}
+  </div>
+  <div class="tile">
+    <span class="tile-label">Saldo</span>
+    <span class="tile-value {{ 'neg' if summary.balance < 0 else '' }}">{{ summary.balance | money(currency) }}</span>
+    {{ delta(deltas.balance) }}
+  </div>
+  <div class="tile">
+    <span class="tile-label">Sparquote</span>
+    <span class="tile-value">{% if summary.savings_rate is none %}–{% else %}{{ '%.0f' | format(summary.savings_rate * 100) }} %{% endif %}</span>
+    <span class="delta">{{ summary.count }} Buchung(en)</span>
+  </div>
+</section>
+{% if summary.foreign %}
+<p class="hint">{{ summary.foreign }} Buchung(en) in Fremdwährung sind in den Summen nicht enthalten.</p>
+{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>Verlauf <small class="hint">letzte 12 bzw. 6 Monate</small></h2>
+    <ul class="legend" aria-label="Legende">
+      <li><span class="swatch s-income"></span>Einnahmen</li>
+      <li><span class="swatch s-expense"></span>Ausgaben</li>
+    </ul>
+  </div>
+  {{ chart }}
+  {{ chart_small }}
+  <details class="table-view">
+    <summary>Als Tabelle</summary>
+    <table class="num-table">
+      <thead><tr><th>Monat</th><th>Einnahmen</th><th>Ausgaben</th><th>Saldo</th></tr></thead>
+      <tbody>
+      {% for s in series %}
+        <tr><td>{{ s.label }}</td><td>{{ s.income | money(currency) }}</td>
+          <td>{{ s.expense | money(currency) }}</td><td>{{ (s.income - s.expense) | money(currency) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
+</section>
+
+<section class="card">
+  <h2>Ausgaben nach Kategorie</h2>
+  {% if category_rows %}
+  <ol class="ranked">
+    {% for row in category_rows %}
+    <li>
+      <span class="ranked-label">{{ row.label }}</span>
+      {{ meter(row.length) }}
+      <span class="ranked-value">{{ row.cents | money(currency) }} <small>{{ row.share }} %</small></span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="empty">Keine Ausgaben in diesem Monat.</p>
+  {% endif %}
+</section>
+<p class="actions"><a class="button" href="/export.csv?from={{ month }}-01&amp;to={{ month_end }}">⬇️ CSV dieses Monats</a></p>
+{% endblock %}

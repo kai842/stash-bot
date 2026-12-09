@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Buchung' if tx else 'Neue Buchung' }}{% endblock %}
+{% macro err(name) %}{% if errors.get(name) %}<span class="field-error">{{ errors[name] }}</span>{% endif %}{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ ('Buchung #' ~ tx.id) if tx else 'Neue Buchung' }}</h1>
+  <a href="/transactions">← Alle Buchungen</a>
+</div>
+{% if msg is defined and msg %}<p class="notice" role="status">{{ msg }}</p>{% endif %}
+{% if errors %}<p class="alert" role="alert">Bitte die markierten Felder prüfen.</p>{% endif %}
+<form class="card form" method="post" enctype="multipart/form-data"
+      action="{{ ('/transactions/' ~ tx.id) if tx else '/transactions/new' }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <fieldset class="segmented">
+    <legend>Typ</legend>
+    <label><input type="radio" name="type" value="expense" {% if values.type == "expense" %}checked{% endif %}> 💸 Ausgabe</label>
+    <label><input type="radio" name="type" value="income" {% if values.type == "income" %}checked{% endif %}> 💰 Einnahme</label>
+    {{ err("type") }}
+  </fieldset>
+  <div class="row">
+    <label>Betrag
+      <input name="amount" value="{{ values.amount }}" inputmode="decimal" placeholder="14,50" required>
+      {{ err("amount") }}
+    </label>
+    <label class="short">Währung
+      <input name="currency" value="{{ values.currency }}" maxlength="3" autocapitalize="characters">
+      {{ err("currency") }}
+    </label>
+    <label>Datum
+      <input type="date" name="transaction_date" value="{{ values.transaction_date }}" required>
+      {{ err("transaction_date") }}
+    </label>
+  </div>
+  <label>Titel
+    <input name="short_title" value="{{ values.short_title }}" maxlength="80">
+    {{ err("short_title") }}
+  </label>
+  <label>Händler / Partei
+    <input name="merchant_or_party" value="{{ values.merchant_or_party }}" maxlength="120">
+  </label>
+  <label>Kategorie
+    <select name="category_id">
+      <option value="">– ohne –</option>
+      {% for c in categories %}
+      <option value="{{ c.id }}" {% if values.category_id == c.id %}selected{% endif %}>{{ c.label }} ({{ {'expense': 'Ausgabe', 'income': 'Einnahme', 'both': 'beides'}[c.applies_to] }})</option>
+      {% endfor %}
+    </select>
+    {{ err("category_id") }}
+  </label>
+  <label>Notizen
+    <textarea name="notes" rows="3" maxlength="2000">{{ values.notes }}</textarea>
+  </label>
+  <label>KI-Notizen
+    <textarea name="ai_notes" rows="3" maxlength="2000">{{ values.ai_notes }}</textarea>
+  </label>
+  <label>Beleg hinzufügen (JPEG, PNG, WebP, HEIC, PDF – max. 20 MB)
+    <input type="file" name="file" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf">
+    {{ err("file") }}
+  </label>
+  <div class="actions">
+    <button type="submit" class="primary">Speichern</button>
+    {% if tx %}<a class="button danger" href="/transactions/{{ tx.id }}/delete">Löschen …</a>{% endif %}
+  </div>
+</form>
+{% if attachments %}
+<section class="card">
+  <h2>Belege</h2>
+  <ul class="files">
+  {% for a in attachments %}
+    <li>
+      {% if a.mime.startswith("image/") and a.mime != "image/heic" %}
+      <a href="/files/{{ a.id }}"><img class="preview" src="/files/{{ a.id }}" alt="Beleg {{ loop.index }}" loading="lazy"></a>
+      {% elif a.mime == "application/pdf" %}
+      <a href="/files/{{ a.id }}" target="_blank" rel="noopener">📄 PDF öffnen</a>
+      {% endif %}
+      <a href="/files/{{ a.id }}?download=1">⬇️ {{ a.original_name or "Herunterladen" }}</a>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

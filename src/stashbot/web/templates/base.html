@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#1f6fd1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "historyCacheSize": 0}'>
+  <meta name="referrer" content="same-origin">
+  <title>{% block title %}StashBot{% endblock %} · StashBot</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <script src="/static/vendor/htmx-2.0.11.min.js" defer></script>
+  <script src="/static/app.js?v={{ version }}" defer></script>
+</head>
+<body{% if csrf_token %} hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'{% endif %}>
+  {% if csrf_token %}
+  <header class="topbar">
+    <a class="brand" href="/">📥 StashBot</a>
+    <nav class="nav-top" aria-label="Hauptnavigation">
+      <a href="/" {% if active == "dashboard" %}aria-current="page"{% endif %}>Übersicht</a>
+      <a href="/transactions" {% if active == "transactions" %}aria-current="page"{% endif %}>Buchungen</a>
+      <a href="/categories" {% if active == "categories" %}aria-current="page"{% endif %}>Kategorien</a>
+      <a href="/status" {% if active == "status" %}aria-current="page"{% endif %}>Status</a>
+    </nav>
+    <form method="post" action="/logout" class="logout">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="link">Abmelden</button>
+    </form>
+  </header>
+  {% endif %}
+  <main class="page">
+    {% block content %}{% endblock %}
+  </main>
+  {% if csrf_token %}
+  <nav class="nav-bottom" aria-label="Navigation">
+    <a href="/" {% if active == "dashboard" %}aria-current="page"{% endif %}><span aria-hidden="true">📊</span>Übersicht</a>
+    <a href="/transactions" {% if active == "transactions" %}aria-current="page"{% endif %}><span aria-hidden="true">🧾</span>Buchungen</a>
+    <a href="/transactions/new"><span aria-hidden="true">➕</span>Neu</a>
+    <a href="/categories" {% if active == "categories" %}aria-current="page"{% endif %}><span aria-hidden="true">🏷️</span>Kategorien</a>
+    <a href="/status" {% if active == "status" %}aria-current="page"{% endif %}><span aria-hidden="true">⚙️</span>Status</a>
+  </nav>
+  {% endif %}
+</body>
+</html>

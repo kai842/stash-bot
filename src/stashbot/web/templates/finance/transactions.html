@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Buchungen{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Buchungen</h1>
+  <a class="button primary" href="/transactions/new">➕ Neu</a>
+</div>
+{% if msg %}<p class="notice" role="status">{{ msg }}</p>{% endif %}
+<form class="filters" method="get" action="/transactions"
+      hx-get="/transactions/rows" hx-target="#tx-list" hx-trigger="input changed delay:300ms from:input[type=search], change">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Suchen (Händler, Titel, Notizen …)" aria-label="Suche">
+  <label>von <input type="date" name="from" value="{{ filters.date_from or '' }}"></label>
+  <label>bis <input type="date" name="to" value="{{ filters.date_to or '' }}"></label>
+  <select name="type" aria-label="Typ">
+    <option value="">Alle Typen</option>
+    <option value="expense" {% if filters.type == "expense" %}selected{% endif %}>Ausgaben</option>
+    <option value="income" {% if filters.type == "income" %}selected{% endif %}>Einnahmen</option>
+  </select>
+  <select name="category" aria-label="Kategorie">
+    <option value="">Alle Kategorien</option>
+    {% for c in categories %}
+    <option value="{{ c.id }}" {% if filters.category_id == c.id %}selected{% endif %}>{{ c.label }}{% if c.archived %} (archiviert){% endif %}</option>
+    {% endfor %}
+  </select>
+  <label class="check"><input type="checkbox" name="has_file" value="1" {% if filters.has_file %}checked{% endif %}> mit Beleg</label>
+  <noscript><button type="submit">Filtern</button></noscript>
+</form>
+<p class="actions"><a href="/export.csv?{{ query }}">⬇️ Auswahl als CSV</a></p>
+<div id="tx-list" class="tx-list">
+  {% include "finance/_rows.html" %}
+</div>
+{% endblock %}

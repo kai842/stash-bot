@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Kategorien{% endblock %}
+{% macro fields(c=none) %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="row">
+    <label class="short">Icon <input name="icon" value="{{ c.icon if c and c.icon else '' }}" maxlength="8" placeholder="🧴"></label>
+    <label>Name <input name="name" value="{{ c.name if c else '' }}" maxlength="40" required></label>
+  </div>
+  <div class="row">
+    <label>Gilt für
+      <select name="applies_to">
+        {% for key, label in applies_labels.items() %}
+        <option value="{{ key }}" {% if (c.applies_to if c else 'expense') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="short">Farbe <input type="color" name="color" value="{{ c.color if c and c.color else '#257de0' }}"></label>
+    <label class="check"><input type="checkbox" name="keep_file" value="1" {% if c and c.keep_file %}checked{% endif %}> 📌 Beleg behalten</label>
+  </div>
+{% endmacro %}
+{% block content %}
+<div class="page-head"><h1>Kategorien</h1></div>
+{% if msg %}<p class="notice" role="status">{{ msg }}</p>{% endif %}
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+<details class="card">
+  <summary><strong>➕ Neue Kategorie</strong></summary>
+  <form method="post" action="/categories" class="form">
+    {{ fields() }}
+    <div class="actions"><button type="submit" class="primary">Anlegen</button></div>
+  </form>
+</details>
+<ul class="cat-list">
+{% for c in categories %}
+  <li class="card {{ 'archived' if c.archived else '' }}">
+    <details>
+      <summary>
+        <span class="cat-name">{{ c.label }}{% if c.keep_file %} 📌{% endif %}</span>
+        <span class="cat-meta">{{ applies_labels[c.applies_to] }} · {{ c.transactions }} Buchung(en){% if c.archived %} · archiviert{% endif %}</span>
+      </summary>
+      <form method="post" action="/categories/{{ c.id }}" class="form">
+        {{ fields(c) }}
+        <div class="actions">
+          <button type="submit" name="action" value="save" class="primary">Speichern</button>
+          {% if c.archived %}
+          <button type="submit" name="action" value="restore">Wiederherstellen</button>
+          {% else %}
+          <button type="submit" name="action" value="archive">Archivieren</button>
+          {% endif %}
+          {% if c.transactions == 0 %}
+          <button type="submit" name="action" value="delete" class="danger">Löschen</button>
+          {% endif %}
+        </div>
+      </form>
+    </details>
+  </li>
+{% endfor %}
+</ul>
+{% endblock %}

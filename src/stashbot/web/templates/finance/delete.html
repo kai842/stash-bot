@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Löschen{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Buchung löschen?</h1>
+  <p><strong>{{ tx.short_title }}</strong> · {{ tx.transaction_date | de_date }} ·
+    {{ type_labels[tx.type] }} {{ tx.amount_cents | money(tx.currency) }}</p>
+  {% if tx.files %}<p class="alert">Auch {{ tx.files }} archivierte Belegdatei(en) werden gelöscht.</p>{% endif %}
+  <form method="post" action="/transactions/{{ tx.id }}/delete" class="actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="danger">Endgültig löschen</button>
+    <a class="button" href="/transactions/{{ tx.id }}">Abbrechen</a>
+  </form>
+</section>
+{% endblock %}

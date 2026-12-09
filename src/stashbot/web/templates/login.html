@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Anmelden{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>📥 StashBot</h1>
+  {% if not configured %}
+  <p class="alert">Es ist noch kein Passwort gesetzt. Erzeuge eins mit
+    <code>stashbot hash-password</code> und trage es unter <code>[web] password_hash</code> ein.</p>
+  {% endif %}
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/login" class="form">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label>Benutzername
+      <input name="username" autocomplete="username" required autofocus>
+    </label>
+    <label>Passwort
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <button type="submit" class="primary">Anmelden</button>
+  </form>
+</section>
+{% endblock %}

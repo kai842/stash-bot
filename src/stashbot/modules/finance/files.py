@@ -59,6 +59,15 @@ class FinanceFiles:
             os.close(fd)
         os.replace(part, path)
 
+    async def save_archive(
+        self, prefix: str, data: bytes | bytearray, mime: str | None, year: int, month: int
+    ) -> str:
+        """Write directly into ``archive/YYYY/MM`` (manual uploads in the web app)."""
+        name = f"{prefix}-{secrets.token_hex(4)}{extension_for(mime)}"
+        relative = f"archive/{year:04d}/{month:02d}/{name}"
+        await asyncio.to_thread(self._write, self.resolve(relative), bytes(data))
+        return relative
+
     async def read(self, relative: str) -> bytes:
         return await asyncio.to_thread(self.resolve(relative).read_bytes)
 
@@ -118,3 +127,18 @@ def clear_dir(path: Path, older_than_seconds: float) -> int:
                 entry.unlink()
                 removed += 1
     return removed
+
+
+def sniff_mime(data: bytes) -> str | None:
+    """Content-based type detection for uploads; None = not a supported receipt file."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"%PDF-"):
+        return "application/pdf"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[4:8] == b"ftyp" and data[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"heif"):
+        return "image/heic"
+    return None

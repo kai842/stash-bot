@@ -2,7 +2,7 @@
 
 Commands (milestone in brackets until implemented):
   bot              run the Telegram bot incl. scheduler
-  web              run the web app (FastAPI/uvicorn)               [M6]
+  web              run the web app (FastAPI/uvicorn)
   vault …          init | passwd | recover | list | export | delete | verify
   db migrate       create/upgrade the databases
   hash-password    create the Argon2id hash for [web] password_hash
@@ -98,6 +98,35 @@ def _cmd_check_config(settings: Settings) -> int:
         f"  Web:           {settings.web.bind}:{settings.web.port}, "
         f"Passwort {'gesetzt' if settings.web.password_hash else 'FEHLT'}"
     )
+    if not settings.web.allowed_origins:
+        print(
+            "  Hinweis:       [web] allowed_origins ist leer – hinter `tailscale serve` die "
+            "HTTPS-Adresse eintragen, sonst werden Formulare abgewiesen."
+        )
+    return 0
+
+
+def _cmd_web(settings: Settings) -> int:
+    if settings.web.password_hash is None:
+        print(
+            "[web] password_hash fehlt – erst `stashbot hash-password` ausführen.",
+            file=sys.stderr,
+        )
+        return 2
+    import uvicorn
+
+    from stashbot.web.app import create_app
+
+    uvicorn.run(
+        create_app(settings),
+        host=settings.web.bind,
+        port=settings.web.port,
+        proxy_headers=True,
+        forwarded_allow_ips="127.0.0.1",
+        access_log=False,  # URLs carry search terms – no content in logs (AGENTS.md rule 9)
+        log_config=None,
+        server_header=False,
+    )
     return 0
 
 
@@ -129,12 +158,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             return run_command(args.handler, settings, args)
         case "web":
-            milestone = "M6"
-            print(
-                f"'{args.command}' ist noch nicht implementiert (Meilenstein {milestone}).",
-                file=sys.stderr,
-            )
-            return 2
+            return _cmd_web(settings)
     return 2  # pragma: no cover – argparse enforces a known command
 
 

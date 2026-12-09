@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Status{% endblock %}
+{% block content %}
+{% set labels = {"pending": "Wartet auf Analyse", "batch_submitted": "In Analyse", "awaiting_review": "Im Review", "analysis_failed": "Analyse fehlgeschlagen"} %}
+<div class="page-head"><h1>Status</h1></div>
+<section class="tiles" aria-label="Warteschlange">
+  {% for key, count in queue.items() %}
+  <div class="tile"><span class="tile-label">{{ labels[key] }}</span><span class="tile-value">{{ count }}</span></div>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>KI-Kosten (Schätzung, USD)</h2>
+  <p class="hint">Modell: <code>{{ model or "–" }}</code>{% if not price_known %} · ⚠️ kein Preis hinterlegt, Kosten = 0{% endif %}</p>
+  <table class="num-table">
+    <thead><tr><th>Zeitraum</th><th>Aufrufe</th><th>Tokens in</th><th>Tokens out</th><th>Kosten</th></tr></thead>
+    <tbody>
+    {% for label, t in usage.items() %}
+      <tr><td>{{ label }}</td><td>{{ t.calls }}</td><td>{{ "{:,}".format(t.input_tokens).replace(",", ".") }}</td>
+        <td>{{ "{:,}".format(t.output_tokens + t.thinking_tokens).replace(",", ".") }}</td><td>${{ "%.4f" | format(t.cost_usd) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if by_purpose %}
+  <ul class="plain">
+    {% for purpose, t in by_purpose %}<li>{{ {"extract_batch": "Belege (Batch)", "extract_sync": "Belege (sofort)", "correction": "Korrekturen"}.get(purpose, purpose) }}: {{ t.calls }} × · ${{ "%.4f" | format(t.cost_usd) }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Gemini-Jobs</h2>
+  {% if open_batches %}<p class="notice">{{ open_batches | length }} Batch(es) offen.</p>{% endif %}
+  {% if batches %}
+  <table class="num-table">
+    <thead><tr><th>#</th><th>Art</th><th>Zustand</th><th>Belege</th><th>Angelegt</th></tr></thead>
+    <tbody>
+    {% for b in batches %}
+      <tr><td>{{ b.id }}</td><td>{{ b.mode }}</td><td>{{ b.state }}</td><td>{{ b.request_count }}</td><td>{{ b.created_at[:16] | replace("T", " ") }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">Noch keine Analysen.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Geplante Jobs</h2>
+  {% if jobs %}
+  <table class="num-table">
+    <thead><tr><th>Job</th><th>Letzter Start (UTC)</th><th>Ergebnis</th></tr></thead>
+    <tbody>
+    {% for j in jobs %}
+      <tr><td><code>{{ j.job }}</code></td><td>{{ (j.last_started_at or "–")[:16] | replace("T", " ") }}</td>
+        <td>{{ "✅" if j.last_status == "ok" else ("⚠️ " ~ (j.last_error or "")) if j.last_status == "error" else (j.last_status or "–") }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">Der Bot ist noch nicht gelaufen.</p>{% endif %}
+  <p class="hint">Ausstehende Nachrichten-Löschungen: {{ pending_deletions }}</p>
+</section>
+{% endblock %}

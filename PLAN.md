@@ -98,15 +98,17 @@ stash-bot/
 │   │   │   │   └── usage.py    # Token- und Kostenerfassung
 │   │   │   ├── review.py       # Review-Runden, Nummerierung, Aktionen, Bestätigen
 │   │   │   ├── files.py        # Inbox → Archiv YYYY/MM, Löschen, Waisen-Bereinigung
-│   │   │   └── web.py          # APIRouter: Dashboard, Liste, Detail, Kategorien, Export, Status
+│   │   │   └── ledger.py       # Buchen, Dateiaktion, Wartung
 │   │   └── (calendar/, notes/  # später – gleiches Interface)
 │   └── web/
-│       ├── app.py              # FastAPI-Factory, Middleware (Security-Header, CSRF, Session)
-│       ├── auth.py             # Login (argon2-cffi), Server-Side-Sessions, Rate-Limit
+│       ├── app.py              # FastAPI-Factory, Middleware (Security-Header, Origin), Login
+│       ├── security.py         # argon2-cffi, Server-Side-Sessions, CSRF, Rate-Limit, Header
+│       ├── charts.py           # SVG-Diagramme
+│       ├── finance/            # routes.py (APIRouter) + data.py (SQL)
 │       ├── templates/          # Jinja2 (base, login, finance/*, vault/*)
-│       └── static/             # app.css (Tailwind-Build), vendor/htmx + chart.js, sw.js, manifest, icons
+│       └── static/             # app.css (handgeschrieben), vendor/htmx, sw.js, manifest, icons
 ├── tests/                      # pytest, pytest-asyncio; Fakes für Telegram, Gemini, Clock
-├── tools/tailwind/             # tailwind.config.js + input.css; Build über das Standalone-CLI (ohne Node)
+├── scripts/make_icons.py       # erzeugt die PWA-Icons (einmalig, PNGs sind committed)
 └── deploy/
     ├── install.sh  update.sh  backup.sh
     ├── stashbot-bot.service  stashbot-web.service
@@ -724,7 +726,7 @@ nach Zweck. Die Web-App zeigt dieselben Zahlen mit Diagramm.
 - **Seiten:**
   - `/` **Dashboard:** Monatsauswahl, Einnahmen, Ausgaben, Saldo, Sparquote
     (`(Einnahmen − Ausgaben) / Einnahmen`), Vergleich mit dem Vormonat (Δ absolut und in %),
-    Donut nach Kategorie, Balken über 12 Monate. Chart.js bekommt die Daten als JSON-Endpunkt.
+    Ausgaben nach Kategorie und Verlauf über 12 Monate (Umsetzung siehe unten).
   - `/transactions`: Volltextsuche über FTS5 (Präfixsuche), Filter für Zeitraum, Typ, Kategorie
     und „hat Beleg“. Paginierung mit HTMX, Laden beim Scrollen.
   - `/transactions/{id}`: Bearbeiten aller Felder inklusive `ai_notes`, Beleg-Vorschau (Bild oder
@@ -741,8 +743,26 @@ nach Zweck. Die Web-App zeigt dieselben Zahlen mit Diagramm.
   standalone`, Theme-Farbe), `sw.js` (Cache-first nur für `/static/`, Network-only für alles
   andere), Dark Mode über `prefers-color-scheme`, Mobile-first-Layout mit unterer Navigationsleiste
   auf Smartphones.
-- **Tailwind:** Das Standalone-CLI (eine Binärdatei ohne Node) baut `static/app.css`. Die gebaute
-  CSS-Datei wird committed, sodass der Server zur Laufzeit keinen Build braucht.
+- **CSS (geändert in M6):** Statt Tailwind ein handgeschriebenes `static/app.css` (CSS-Variablen,
+  Mobile-first, Dark Mode). Kein Build-Schritt und keine Binärdatei, keine Inline-Styles (CSP
+  `style-src 'self'`). Eigene Assets bekommen einen Inhalts-Hash in der URL (`?v=…`), damit
+  Browser und Service Worker nach Updates nie veraltete Dateien ausliefern.
+- **Diagramme (geändert in M6):** Server-seitig gerendertes SVG statt Chart.js. Kein JSON-Endpunkt,
+  kein JavaScript nötig, CSP-konform. 12-Monats-Verlauf als gruppierte Balken (Einnahmen/Ausgaben,
+  Palette nach den Dataviz-Prüfungen in hell und dunkel validiert) mit Legende, Tooltip pro Monat
+  und Tabellenansicht; auf dem Handy 6 Monate. Ausgaben nach Kategorie als sortierte Balkenliste
+  statt Donut (Werte sind so besser vergleichbar).
+- **Vendor-Assets:** nur `htmx` 2.0.11 aus dem npm-Tarball, Integrität (sha512) geprüft,
+  Lizenz in `static/vendor/LICENSES.txt`.
+- **Weitere Umsetzungsdetails (M6):** Login-Sperre global (5 Fehlversuche in 15 min, Single
+  Owner – ein IP-basiertes Limit wäre hinter dem Proxy fälschbar). Origin-Prüfung gegen die eigene
+  Adresse und `[web] allowed_origins` (hinter `tailscale serve` die HTTPS-Adresse eintragen;
+  `check-config` warnt, wenn die Liste leer ist). Belegdateien werden mit
+  `Content-Security-Policy: sandbox` ausgeliefert, Uploads über den Dateiinhalt erkannt (nicht
+  über Endung oder Content-Type). CSV-Zellen, die mit `= + - @` beginnen, bekommen ein `'`
+  (Formel-Injektion). uvicorn läuft ohne Access-Log (Suchbegriffe stehen in URLs).
+  `/healthz` ohne Login für Monitoring. Löschen einer Buchung entfernt archivierte Dateien;
+  der zugehörige Beleg bleibt als Historie bestehen.
 - Die Web-App ruft **nie** Gemini auf und sendet nichts an Telegram. Die einzige Ausnahme ist die
   Unlock-Warnung (direkter `sendMessage`-Aufruf über httpx mit dem Bot-Token, keine Abhängigkeit
   von PTB).
@@ -879,8 +899,8 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
 - [x] **M5 – Review & Abschluss:** Review-Runden um 09:00 bzw. nach dem Batch, Karten und
   Aktionen, Betragseingabe, „Preis fehlt“-Ablauf, Freitext-Korrektur mit Patch, „Alle bestätigen“, Bestätigen →
   Transaktion, Archivieren oder Löschen, Wartungsjob.
-- [ ] **M6 – Web-Grundlage & Finance-UI:** FastAPI-Factory, Auth, Sessions, CSRF, Header,
-  Layout, Tailwind-Build, PWA, Dashboard, Liste mit FTS, Detail und Bearbeiten, manuelles
+- [x] **M6 – Web-Grundlage & Finance-UI:** FastAPI-Factory, Auth, Sessions, CSRF, Header,
+  Layout, CSS, PWA, Dashboard, Liste mit FTS, Detail und Bearbeiten, manuelles
   Anlegen, Kategorien, CSV-Export, Status- und Kostenseite.
 - [ ] **M7 – Web-Vault:** Unlock und Keyring, Auto-Lock, Rate-Limit mit Telegram-Warnung,
   Galerie mit Thumbnails, Vorschau, Download, Löschen.
