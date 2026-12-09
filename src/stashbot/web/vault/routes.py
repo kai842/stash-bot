@@ -300,15 +300,14 @@ async def item_content(request: Request, item_id: str, vault: Vault, download: i
         media_type = "application/octet-stream"  # never let the browser render HTML/SVG
     filename = meta.suggested_filename(record.id)
     disposition = "inline" if inline else "attachment"
-    # Chrome refuses to show PDFs in a sandboxed document; its viewer isolates PDF scripts.
-    policy = "default-src 'none'" if meta.mime == "application/pdf" and inline else SANDBOX
     log.info("Vault-Eintrag %s ausgeliefert (%s)", record.id, disposition)
     return Response(
         data,
         media_type=media_type,
         headers={
             "Content-Disposition": f'{disposition}; filename="{filename}"',
-            "Content-Security-Policy": policy,
+            # Also for PDFs: Chrome 159 and Firefox render them fine in a sandboxed document.
+            "Content-Security-Policy": SANDBOX,
         },
     )
 

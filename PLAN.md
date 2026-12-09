@@ -759,7 +759,7 @@ nach Zweck. Die Web-App zeigt dieselben Zahlen mit Diagramm.
   Owner – ein IP-basiertes Limit wäre hinter dem Proxy fälschbar). Origin-Prüfung gegen die eigene
   Adresse und `[web] allowed_origins` (hinter `tailscale serve` die HTTPS-Adresse eintragen;
   `check-config` warnt, wenn die Liste leer ist). Belegdateien werden mit
-  `Content-Security-Policy: sandbox` ausgeliefert (PDFs inline mit `default-src 'none'`, siehe M7), Uploads über den Dateiinhalt erkannt (nicht
+  `Content-Security-Policy: sandbox` ausgeliefert, Uploads über den Dateiinhalt erkannt (nicht
   über Endung oder Content-Type). CSV-Zellen, die mit `= + - @` beginnen, bekommen ein `'`
   (Formel-Injektion). uvicorn läuft ohne Access-Log (Suchbegriffe stehen in URLs).
   `/healthz` ohne Login für Monitoring. Löschen einer Buchung entfernt archivierte Dateien;
@@ -771,9 +771,9 @@ nach Zweck. Die Web-App zeigt dieselben Zahlen mit Diagramm.
   vom Web-Login. Die Telegram-Warnung geht an alle `allowed_chat_ids` und blockiert die Seite nicht
   (Hintergrund-Task). Auto-Lock im Browser per `<meta http-equiv="refresh">` nach Ablauf der
   Leerlaufzeit (kein JavaScript nötig), serverseitig per Sweep alle 30 s. Nicht freigegebene Typen
-  werden als `application/octet-stream` mit `attachment` ausgeliefert; PDFs ohne
-  `sandbox`-Direktive (Chrome zeigt PDFs in Sandbox-Dokumenten nicht an), aber mit
-  `default-src 'none'`. „Sperren“ sendet zusätzlich `Clear-Site-Data: "cache"`. Der Service Worker
+  werden als `application/octet-stream` mit `attachment` ausgeliefert. Alle Inhalte, auch PDFs,
+  kommen mit `Content-Security-Policy: sandbox; default-src 'none'` (in Chrome 159 und Firefox
+  geprüft: Der PDF-Viewer funktioniert damit). „Sperren“ sendet zusätzlich `Clear-Site-Data: "cache"`. Der Service Worker
   ignoriert `/vault` explizit.
 - Die Web-App ruft **nie** Gemini auf und sendet nichts an Telegram. Die einzige Ausnahme ist die
   Unlock-Warnung (direkter `sendMessage`-Aufruf über httpx mit dem Bot-Token, keine Abhängigkeit

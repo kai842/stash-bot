@@ -338,7 +338,7 @@ async def test_pdf_opens_inline(unlocked: VaultWeb) -> None:
     content = await unlocked.client.get(f"/vault/items/{item}/content")
     assert content.headers["content-disposition"].startswith("inline;")
     assert content.headers["content-type"] == "application/pdf"
-    assert content.headers["content-security-policy"] == "default-src 'none'"
+    assert content.headers["content-security-policy"].startswith("sandbox")
 
 
 async def test_unknown_and_invalid_ids(unlocked: VaultWeb) -> None:

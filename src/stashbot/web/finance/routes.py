@@ -393,13 +393,7 @@ async def attachment_file(request: Request, attachment_id: int, download: int = 
         media_type=row["mime"],
         filename=name,
         content_disposition_type="inline" if inline else "attachment",
-        headers={
-            # Chrome refuses to show PDFs in a sandboxed document; its viewer isolates PDF scripts.
-            "Content-Security-Policy": (
-                "default-src 'none'" if inline and row["mime"] == "application/pdf" else "sandbox"
-            ),
-            "Cache-Control": "private, no-store",
-        },
+        headers={"Content-Security-Policy": "sandbox", "Cache-Control": "private, no-store"},
     )
 
 
