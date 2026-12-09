@@ -1,0 +1,40 @@
+# Daily local backup of StashBot (started by stashbot-backup.timer, also by deploy/update.sh).
+# Run by hand: sudo systemctl start stashbot-backup
+# Backups: /var/backups/stashbot/<date>/ (stashbot 0700), kept for 14 days. See README "Backup".
+
+[Unit]
+Description=StashBot backup (databases, vault.key, vault blobs, receipts)
+After=stashbot-bot.service stashbot-web.service
+
+[Service]
+Type=oneshot
+User=stashbot
+Group=stashbot
+Environment=DATA_DIR=/opt/stashbot/data
+Environment=CONFIG_FILE=/opt/stashbot/config.toml
+Environment=BACKUP_DIR=/var/backups/stashbot
+Environment=BACKUP_KEEP_DAYS=14
+ExecStart=/usr/bin/bash /opt/stashbot/deploy/backup.sh
+Nice=10
+IOSchedulingClass=idle
+LimitCORE=0
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+# sqlite3 needs write access to the -shm file of the live database for a WAL snapshot.
+ReadWritePaths=/opt/stashbot/data /var/backups/stashbot
+UMask=0077

@@ -1,0 +1,64 @@
+# systemd unit: StashBot Telegram bot (long polling, outgoing connections only).
+#
+# Installation: sudo bash deploy/install.sh   (see README, "Installation auf dem Server")
+# Live log:     journalctl -u stashbot-bot -f
+#
+# Layout:
+#   /opt/stashbot               code + .venv, owned by root (read-only for the service)
+#   /opt/stashbot/config.toml   root:stashbot 0640 (the service reads it, cannot change it)
+#   /opt/stashbot/data          databases, vault.key, vault blobs, receipts – stashbot 0700
+#
+# The bot only knows the vault's PUBLIC key (AGENTS.md rule 4).
+
+[Unit]
+Description=StashBot Telegram bot (intake, vault, finance)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=stashbot
+Group=stashbot
+WorkingDirectory=/opt/stashbot
+Environment=STASHBOT_CONFIG=/opt/stashbot/config.toml
+Environment=STASHBOT_STORAGE__DATA_DIR=/opt/stashbot/data
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/stashbot/.venv/bin/stashbot bot
+# RestartSec=10 keeps the default start limit from triggering during a longer internet outage.
+Restart=always
+RestartSec=10
+
+# --- Memory: no plaintext in swap or core dumps ---------------------------------------
+MemorySwapMax=0
+LimitCORE=0
+
+# --- Hardening: read-only system, writable only data/ ---------------------------------
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+RemoveIPC=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/opt/stashbot/data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

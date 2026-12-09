@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Run the StashBot CLI as the service user with the server's config and data directory.
+# Installed to /usr/local/sbin/stashbot-admin by deploy/install.sh.
+#
+#   sudo stashbot-admin check-config
+#   sudo stashbot-admin vault list | verify | passwd | recover | delete <id> | export …
+#   sudo stashbot-admin hash-password
+set -euo pipefail
+
+APP_DIR=/opt/stashbot
+[[ $EUID -eq 0 ]] || { echo "bitte mit sudo ausfuehren" >&2; exit 1; }
+[[ -x $APP_DIR/.venv/bin/stashbot ]] || { echo "$APP_DIR fehlt – erst deploy/install.sh" >&2; exit 1; }
+cd "$APP_DIR"
+exec runuser -u stashbot -- env \
+    STASHBOT_CONFIG="$APP_DIR/config.toml" \
+    STASHBOT_STORAGE__DATA_DIR="$APP_DIR/data" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    "$APP_DIR/.venv/bin/stashbot" "$@"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily StashBot backup
+
+[Timer]
+OnCalendar=*-*-* 02:30
+RandomizedDelaySec=10m
+# Catch up after the server was switched off at 02:30.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

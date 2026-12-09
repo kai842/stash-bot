@@ -111,7 +111,7 @@ stash-bot/
 ├── tests/                      # pytest, pytest-asyncio; Fakes für Telegram, Gemini, Clock
 ├── scripts/make_icons.py       # erzeugt die PWA-Icons (einmalig, PNGs sind committed)
 └── deploy/
-    ├── install.sh  update.sh  backup.sh
+    ├── install.sh  update.sh  backup.sh  stashbot-admin
     ├── stashbot-bot.service  stashbot-web.service
     └── stashbot-backup.service  stashbot-backup.timer
 ```
@@ -858,6 +858,25 @@ aus `STASHBOT_CONFIG`. Beim Start registriert sich jedes `SecretStr` beim Log-Fi
   restic) sind *nicht* im täglichen Snapshot. Dafür gibt es eine Anleitung für ein externes
   Backup. Der Recovery-Key gehört offline aufbewahrt. Die README enthält außerdem eine Anleitung
   für eine Probe-Wiederherstellung.
+- **Umsetzungsdetails (M8):**
+  - **Backup-Umfang geändert:** `vault/blobs/` (Chiffrat) und `finance/` (inbox + archive,
+    Klartext) sind doch im täglichen Snapshot, per `rsync --link-dest` als Hardlinks gegen den
+    Vortag. Diese Dateien ändern sich nie, deshalb kosten 14 Stände kaum mehr als einer. Ohne
+    Blobs wäre der Snapshot für den Vault nicht wiederherstellbar. Der Snapshot liegt auf
+    derselben Platte (`stashbot 0700`) wie die Originale, es entsteht also keine neue
+    Klartext-Stelle. Extern wird weiterhin nur verschlüsselt gesichert (restic, README §9.2).
+    Gelöschte Vault-Einträge bleiben bis zu 14 Tage im Backup (README §10).
+  - **Keine `IPAddressDeny` für die Web-Unit:** Die Unlock-Warnung braucht ausgehenden Zugriff
+    auf `api.telegram.org`. Die App bindet nur an `127.0.0.1`.
+  - Die Units setzen `STASHBOT_STORAGE__DATA_DIR=/opt/stashbot/data`, damit ein relatives
+    `data_dir` aus der Arbeitskopie nie ins Leere zeigt.
+  - `deploy/stashbot-admin` (nach `/usr/local/sbin`) führt die CLI als `stashbot` mit
+    Server-Pfaden aus.
+  - `update.sh` startet das Backup als `systemctl start stashbot-backup` (gleiche Härtung wie
+    der Timer). Scheitert es, bleiben die Dienste gestoppt.
+  - `install.sh` übernimmt ein vorhandenes `data/` der Arbeitskopie (nur bei sauber beendeten
+    Prozessen, Integritätsprüfung) und bricht ab, wenn `check-config` „FEHLT“ meldet oder
+    `allowed_chat_ids` leer ist.
 
 ---
 

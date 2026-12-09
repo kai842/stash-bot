@@ -1,0 +1,60 @@
+# systemd unit: StashBot web app (FastAPI/uvicorn on 127.0.0.1:8470 behind `tailscale serve`).
+#
+# Installation: sudo bash deploy/install.sh   (see README)
+# Live log:     journalctl -u stashbot-web -f
+#
+# Listens only on loopback ([web] bind = "127.0.0.1"); tailscale serve terminates HTTPS.
+# Outgoing traffic: only the Telegram warning after a failed vault unlock, so no IPAddressDeny.
+# The vault's private key exists only in this process's RAM while the vault is unlocked.
+
+[Unit]
+Description=StashBot web app (PWA)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=stashbot
+Group=stashbot
+WorkingDirectory=/opt/stashbot
+Environment=STASHBOT_CONFIG=/opt/stashbot/config.toml
+Environment=STASHBOT_STORAGE__DATA_DIR=/opt/stashbot/data
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/stashbot/.venv/bin/stashbot web
+Restart=always
+RestartSec=5
+
+# --- Memory: the unlocked vault key and decrypted files must never hit swap or a core dump
+MemorySwapMax=0
+LimitCORE=0
+
+# --- Hardening: read-only system, writable only data/ ---------------------------------
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+RemoveIPC=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/opt/stashbot/data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
