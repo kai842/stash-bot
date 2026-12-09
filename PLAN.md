@@ -15,7 +15,7 @@ restliche Plan geht von dieser Option aus.
 |---|-------|-------------------------|-------------|
 | E1 | **Vault-Kryptomodell** | **Asymmetrisch:** Der Bot verschlüsselt nur mit dem *Public Key*. Der *Private Key* liegt in `data/vault.key`, verschlüsselt mit der Vault-Passphrase (Argon2id). Ohne Passphrase kann niemand entschlüsseln, auch kein Angreifer mit Root-Zugriff oder einer Kopie des Backups. | Symmetrischer Schlüssel in `vault.key` (wie Fernet im isin-radar). Einfacher, aber wer die Platte oder das Backup hat, kann alles lesen. Die PIN wäre dann nur eine Zugangssperre in der UI, keine Verschlüsselung. |
 | E2 | **Prozessmodell** | **Zwei systemd-Dienste** aus einem Code-Paket: `stashbot-bot` (Telegram, Scheduler, Gemini) und `stashbot-web` (FastAPI). Beide nutzen dieselbe SQLite-Datenbank im WAL-Modus. | Ein Prozess (uvicorn im PTB-Event-Loop). Weniger Betrieb, aber stürzt die Web-App ab, ist auch der Bot weg, und die Härtung lässt sich nicht pro Dienst trennen. |
-| E3 | **Web-Zugang & HTTPS** | Web-App bindet an `127.0.0.1:8470`, davor `tailscale serve` (gültiges HTTPS-Zertifikat für `*.ts.net`). **Eine PWA lässt sich nur über HTTPS installieren.** Tailscale ist noch nicht installiert. Installation auf Server und Geräten beschreibt die README in M8. | Bindung an die LAN-IP mit Caddy und interner CA (Zertifikat muss auf jedem Gerät importiert werden) oder reines HTTP (dann keine PWA-Installation, Passwort im Klartext im LAN). |
+| E3 | **Web-Zugang & HTTPS** | Web-App bindet an `127.0.0.1:8470`, davor `tailscale serve` (gültiges HTTPS-Zertifikat für `*.ts.net`). **Eine PWA lässt sich nur über HTTPS installieren.** Tailscale ist seit 2026-12-10 eingerichtet (Anleitung: README §6). | Bindung an die LAN-IP mit Caddy und interner CA (Zertifikat muss auf jedem Gerät importiert werden) oder reines HTTP (dann keine PWA-Installation, Passwort im Klartext im LAN). |
 | E4 | **Telegram-Alben (Media Groups)** | **Jedes Foto wird ein eigener Beleg.** `media_group_id` wird gespeichert, sodass „zusammenführen“ später möglich ist. | Ein Album wird ein Beleg mit mehreren Seiten. |
 | E5 | **Nutzerkreis** | **Ein Besitzer.** `allowed_chat_ids` darf mehrere Chats enthalten (z. B. Handy und Desktop), Finanzen und Vault gehören aber derselben Person. | Mehrere Personen mit getrennten Vaults oder Haushaltsbuch. Das bräuchte `owner_id` überall und pro Person einen eigenen Vault-Schlüssel. |
 | E6 | **Fremdwährungen** | Die KI liefert Originalbetrag und -währung. Steht kein EUR-Betrag auf dem Beleg, markiert die Review-Karte „EUR-Betrag fehlt“ und der User trägt ihn ein. Es gibt **keine automatische Umrechnung in v1.** | Vorschlag auf Basis der EZB-Referenzkurse (kostenlos, ohne Key). Lässt sich als späterer Meilenstein ergänzen. |
@@ -935,7 +935,7 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
   Anlegen, Kategorien, CSV-Export, Status- und Kostenseite.
 - [x] **M7 – Web-Vault:** Unlock und Keyring, Auto-Lock, Rate-Limit mit Telegram-Warnung,
   Galerie mit Thumbnails, Vorschau, Download, Löschen.
-- [ ] **M8 – Betrieb & Doku:** `install.sh`, `update.sh`, `backup.sh`, Units und Timer,
+- [x] **M8 – Betrieb & Doku:** `install.sh`, `update.sh`, `backup.sh`, Units und Timer,
   Anleitung für `tailscale serve`, README (Einrichtung, BotFather, Gemini Paid Tier, Backup und
   Restore, Grenzen des Vaults), Probe-Installation auf dem Server.
 
