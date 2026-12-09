@@ -6,6 +6,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from stashbot.core.mime import extension_for
+
 
 class VaultMeta(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -29,21 +31,3 @@ class VaultMeta(BaseModel):
                 return safe[:120]
         stamp = self.received_at.strftime("%Y-%m-%d_%H%M%S")
         return f"{stamp}_{item_id[:8]}{extension_for(self.mime)}"
-
-
-_EXTENSIONS = {
-    "image/jpeg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-    "image/gif": ".gif",
-    "image/heic": ".heic",
-    "application/pdf": ".pdf",
-    "text/plain": ".txt",
-    "video/mp4": ".mp4",
-    "audio/ogg": ".ogg",
-    "audio/mpeg": ".mp3",
-}
-
-
-def extension_for(mime: str) -> str:
-    return _EXTENSIONS.get(mime.split(";")[0].strip().lower(), ".bin")

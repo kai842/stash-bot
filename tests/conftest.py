@@ -42,3 +42,12 @@ async def core_db(db: Database, clock: FrozenClock) -> Database:
 
     await apply_migrations(db, CORE_MIGRATIONS, clock)
     return db
+
+
+@pytest.fixture
+async def finance_db(core_db: Database, clock: FrozenClock) -> Database:
+    from stashbot.core.migrations import apply_migrations
+    from stashbot.modules.finance.schema import FINANCE_MIGRATIONS
+
+    await apply_migrations(core_db, FINANCE_MIGRATIONS, clock)
+    return core_db

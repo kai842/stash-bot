@@ -17,9 +17,10 @@ ModuleFactory = Callable[[], BaseModule]
 
 def available_modules() -> dict[str, ModuleFactory]:
     """Implemented modules. Imports are local so a disabled module is never loaded."""
+    from stashbot.modules.finance.module import FinanceModule
     from stashbot.modules.vault.module import VaultModule
 
-    factories: dict[str, ModuleFactory] = {"vault": VaultModule}
+    factories: dict[str, ModuleFactory] = {"vault": VaultModule, "finance": FinanceModule}
     return factories
 
 

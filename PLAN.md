@@ -319,7 +319,7 @@ CREATE TABLE receipts (                         -- Eingangs- und Review-Lebenszy
   category_later INTEGER NOT NULL DEFAULT 0,
   keep_file_override INTEGER,                    -- NULL = Kategorie entscheidet, 0/1 = manuell
   -- Arbeitskopie (KI-Entwurf, durch Review editierbar)
-  amount_cents INTEGER, currency TEXT,
+  amount_cents INTEGER, amount_set_by_user INTEGER NOT NULL DEFAULT 0, currency TEXT,
   original_amount_minor INTEGER, original_currency TEXT,
   transaction_date TEXT, merchant_or_party TEXT, short_title TEXT,
   ai_notes TEXT, user_notes TEXT,
@@ -454,8 +454,9 @@ entschlüsselt die Web-App die Metadaten im RAM, um sie zu sortieren und anzuzei
 - **Belege ohne Preis (z. B. Flohmarkt, Objektfoto):** Ist auf dem Foto kein Preis zu sehen,
   wird der Eintrag trotzdem normal gespeichert (`amount_cents = NULL`). Die KI setzt
   `document_kind = 'object'`, beschreibt den Gegenstand in `short_title` und liefert
-  `amount = null`. Ihr ist ausdrücklich verboten, einen Preis zu schätzen. Steht ein Betrag in der
-  Caption (z. B. „Flohmarkt 5 €“), wird er übernommen. Optional lässt sich der Betrag schon auf der
+  `amount = null`. Ihr ist ausdrücklich verboten, einen Preis zu schätzen. Steht ein eindeutiger Betrag mit
+  € oder EUR in der Caption (z. B. „Flohmarkt 5 €“), übernimmt ihn Python schon beim Eingang
+  als vom User gesetzt (`amount_set_by_user`), die KI überschreibt ihn nicht. Optional lässt sich der Betrag schon auf der
   Eingangskarte per `💶 Betrag` (`fi:a:42`) eintragen. Im Review um 09:00 zeigt die Karte
   „💶 Preis fehlt“ und öffnet bei `✅` statt der Bestätigung die Betragseingabe. Eine Transaktion
   entsteht nie ohne Betrag. `✅ Alle offenen bestätigen` überspringt solche Einträge und nennt sie
@@ -829,7 +830,7 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
 - [x] **M2 – Vault (Bot + CLI):** `crypto.py`, `keyfile.py`, `store.py`, `vault.db`, `ingest`
   mit allen Schritten ①–⑦, `/private` und `/done`, Thumbnails, CLI-Befehle
   `init|passwd|recover|list|export|delete|verify`.
-- [ ] **M3 – Finance-Eingang:** Schema und Seed, Kategorien, Inbox-Ablage, Duplikatwarnung,
+- [x] **M3 – Finance-Eingang:** Schema und Seed, Kategorien, Inbox-Ablage, Duplikatwarnung,
   Eingangskarte mit allen Buttons (inklusive `💶 Betrag`), neue Kategorie per ForceReply, `/cat`-Liste.
 - [ ] **M4 – KI-Analyse:** Abgleich mit der Doku (Modell, Preise, JSONL-Format), `LLMClient` und
   `GeminiClient`, Vorverarbeitung, Prompt und Schema, Batch-Submit, -Poll, -Reconcile und
