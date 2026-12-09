@@ -3,7 +3,7 @@
 Commands (milestone in brackets until implemented):
   bot              run the Telegram bot incl. scheduler
   web              run the web app (FastAPI/uvicorn)               [M6]
-  vault …          init | passwd | list | export | delete | verify  [M2]
+  vault …          init | passwd | recover | list | export | delete | verify
   db migrate       create/upgrade the databases
   hash-password    create the Argon2id hash for [web] password_hash
   check-config     validate config.toml and print a redacted summary
@@ -22,7 +22,7 @@ from stashbot.config import Settings, load_settings
 from stashbot.core.db import Database
 from stashbot.core.migrations import apply_migrations
 from stashbot.core.paths import ensure_data_dirs
-from stashbot.core.registry import build_modules, core_db_migrations
+from stashbot.core.registry import available_modules, build_modules, core_db_migrations
 from stashbot.logging_utils import setup_logging
 
 MIN_PASSWORD_LENGTH = 10
@@ -36,7 +36,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("bot", help="Telegram-Bot starten")
     sub.add_parser("web", help="Web-App starten")
-    sub.add_parser("vault", help="Private Vault verwalten")
+    for factory in available_modules().values():
+        factory().register_cli(sub)
     db = sub.add_parser("db", help="Datenbank-Werkzeuge")
     db_sub = db.add_subparsers(dest="db_command", required=True)
     db_sub.add_parser("migrate", help="Datenbanken anlegen bzw. migrieren")
@@ -74,11 +75,14 @@ def _cmd_hash_password(args: argparse.Namespace) -> int:
 async def migrate(settings: Settings) -> list[str]:
     """Create the data layout and apply all migrations; returns 'module vN' labels."""
     ensure_data_dirs(settings.storage)
+    modules = build_modules(settings)
     db = await Database.open(settings.storage.core_db_path)
     try:
-        ran = await apply_migrations(db, core_db_migrations(build_modules(settings)))
+        ran = await apply_migrations(db, core_db_migrations(modules))
     finally:
         await db.close()
+    for module in modules:
+        await module.prepare_storage(settings)
     return [f"{m.module} v{m.version}" for m in ran]
 
 
@@ -120,8 +124,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             from stashbot.sources.telegram.app import run_bot
 
             return run_bot(settings)
-        case "web" | "vault":
-            milestone = {"web": "M6", "vault": "M2"}[args.command]
+        case "vault":
+            from stashbot.modules.vault.cli import run_command
+
+            return run_command(args.handler, settings, args)
+        case "web":
+            milestone = "M6"
             print(
                 f"'{args.command}' ist noch nicht implementiert (Meilenstein {milestone}).",
                 file=sys.stderr,

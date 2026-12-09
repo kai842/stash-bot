@@ -80,7 +80,7 @@ stash-bot/
 │   │   │   ├── store.py        # Blob-Ablage (atomar), vault.db-Index
 │   │   │   ├── service.py      # ingest(): Download → Encrypt → Verify → Delete → Ack
 │   │   │   ├── thumbs.py       # Thumbnail im RAM (Pillow), danach verschlüsselt
-│   │   │   ├── cli.py          # stashbot vault init|passwd|list|export|delete|recovery
+│   │   │   ├── cli.py          # stashbot vault init|passwd|recover|list|export|delete|verify
 │   │   │   └── web.py          # APIRouter /vault (Unlock, Galerie, Preview, Download)
 │   │   ├── finance/
 │   │   │   ├── module.py       # FinanceModule (Fallback-Route, Commands, Jobs)
@@ -826,9 +826,9 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
 - [x] **M1 – Core-Intake:** Telegram-App (Long-Polling), Access-Control, `IntakeItem`,
   Album-Collector, `IntakeRouter`, `chat_state`, `bot_messages`, Sweeper für
   `scheduled_deletions`, Modul-Registry und Scheduler (inklusive Nachholen).
-- [ ] **M2 – Vault (Bot + CLI):** `crypto.py`, `keyfile.py`, `store.py`, `vault.db`, `ingest`
+- [x] **M2 – Vault (Bot + CLI):** `crypto.py`, `keyfile.py`, `store.py`, `vault.db`, `ingest`
   mit allen Schritten ①–⑦, `/private` und `/done`, Thumbnails, CLI-Befehle
-  `init|passwd|list|export|delete|verify|recovery`.
+  `init|passwd|recover|list|export|delete|verify`.
 - [ ] **M3 – Finance-Eingang:** Schema und Seed, Kategorien, Inbox-Ablage, Duplikatwarnung,
   Eingangskarte mit allen Buttons (inklusive `💶 Betrag`), neue Kategorie per ForceReply, `/cat`-Liste.
 - [ ] **M4 – KI-Analyse:** Abgleich mit der Doku (Modell, Preise, JSONL-Format), `LLMClient` und

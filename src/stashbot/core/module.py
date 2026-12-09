@@ -106,6 +106,10 @@ class BaseModule:
         """Migrations for the core database (``stashbot.db``)."""
         return ()
 
+    async def prepare_storage(self, settings: Settings) -> None:
+        """Create/migrate module-owned storage (own databases, directories)."""
+        return None
+
     async def setup(self, ctx: ModuleContext) -> None:
         self._ctx = ctx
 
