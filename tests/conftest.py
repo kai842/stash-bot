@@ -33,3 +33,12 @@ async def db(tmp_path: Path) -> AsyncIterator[Database]:
         yield database
     finally:
         await database.close()
+
+
+@pytest.fixture
+async def core_db(db: Database, clock: FrozenClock) -> Database:
+    from stashbot.core.migrations import apply_migrations
+    from stashbot.core.schema import CORE_MIGRATIONS
+
+    await apply_migrations(db, CORE_MIGRATIONS, clock)
+    return db

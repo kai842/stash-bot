@@ -1,0 +1,140 @@
+"""The module interface every stash module implements (PLAN.md §3.1).
+
+Modules only see a :class:`ModuleContext` (DB, clock, messenger, state stores) and simple event
+objects – no python-telegram-bot types – so they stay testable and source-independent.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta
+from typing import ClassVar
+
+from stashbot.clock import Clock
+from stashbot.config import Settings
+from stashbot.core.chat_state import ChatState, ChatStateStore
+from stashbot.core.db import Database
+from stashbot.core.intake import IntakeItem
+from stashbot.core.messages import BotMessageStore, DeletionScheduler
+from stashbot.core.messenger import CallbackData, Messenger
+from stashbot.core.migrations import Migration
+
+
+@dataclass
+class ModuleContext:
+    settings: Settings
+    db: Database
+    clock: Clock
+    messenger: Messenger
+    chat_state: ChatStateStore
+    bot_messages: BotMessageStore
+    deletions: DeletionScheduler
+
+
+@dataclass(frozen=True)
+class CommandEvent:
+    chat_id: int
+    message_id: int
+    command: str
+    args: str
+    received_at: datetime
+
+
+@dataclass(frozen=True)
+class CallbackEvent:
+    chat_id: int
+    message_id: int | None
+    callback_id: str
+    data: CallbackData
+
+
+@dataclass(frozen=True)
+class CommandSpec:
+    name: str
+    description: str
+    handler: Callable[[CommandEvent], Awaitable[None]]
+    show_in_menu: bool = True
+
+
+@dataclass(frozen=True)
+class JobSpec:
+    """A scheduled job. Exactly one of ``daily_at`` (local time) or ``every`` is set."""
+
+    name: str
+    run: Callable[[], Awaitable[None]]
+    daily_at: time | None = None
+    every: timedelta | None = None
+    first_delay: timedelta = timedelta(seconds=15)
+    # Daily jobs: run once at startup if the last scheduled run was missed (server was off).
+    catch_up: bool = False
+
+    def __post_init__(self) -> None:
+        if (self.daily_at is None) == (self.every is None):
+            raise ValueError(f"Job {self.name}: genau eines von daily_at oder every setzen")
+        if self.daily_at is not None and self.daily_at.tzinfo is not None:
+            raise ValueError(f"Job {self.name}: daily_at ist Ortszeit ohne tzinfo")
+        if self.first_delay <= timedelta(0):
+            raise ValueError(f"Job {self.name}: first_delay muss positiv sein")
+
+
+class ModuleNotReadyError(RuntimeError):
+    pass
+
+
+class BaseModule:
+    """Default no-op implementation of the module interface."""
+
+    name: ClassVar[str]
+    # Routing tags such as {"private"}; matched as `tag`, `#tag` or `/tag` (PLAN.md §3.2).
+    tags: ClassVar[frozenset[str]] = frozenset()
+    # The module that gets everything nobody else claims (finance in v1).
+    is_fallback: ClassVar[bool] = False
+    callback_prefixes: ClassVar[frozenset[str]] = frozenset()
+
+    def __init__(self) -> None:
+        self._ctx: ModuleContext | None = None
+
+    @property
+    def ctx(self) -> ModuleContext:
+        if self._ctx is None:
+            raise ModuleNotReadyError(f"Modul {self.name} ist nicht initialisiert")
+        return self._ctx
+
+    def migrations(self) -> Sequence[Migration]:
+        """Migrations for the core database (``stashbot.db``)."""
+        return ()
+
+    async def setup(self, ctx: ModuleContext) -> None:
+        self._ctx = ctx
+
+    async def shutdown(self) -> None:
+        return None
+
+    def commands(self) -> Sequence[CommandSpec]:
+        return ()
+
+    def jobs(self) -> Sequence[JobSpec]:
+        return ()
+
+    async def claims(self, item: IntakeItem) -> bool:
+        """Pattern rule (§3.2 step 5): claim an untagged item, e.g. "#2 Betrag 14,50"."""
+        return False
+
+    async def handle_intake(self, item: IntakeItem) -> None:
+        raise NotImplementedError(f"Modul {self.name} nimmt keine Eingänge an")
+
+    async def handle_input(self, state: ChatState, item: IntakeItem) -> None:
+        """A text answer to a pending input this module requested via ``chat_state``."""
+        return None
+
+    async def handle_callback(self, event: CallbackEvent) -> None:
+        return None
+
+    async def on_state_expired(self, state: ChatState) -> None:
+        """Called when a mode or pending input of this module timed out."""
+        return None
+
+    def register_cli(self, sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+        return None

@@ -1,0 +1,206 @@
+"""Offline test doubles: messenger, attachments, modules."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, ClassVar
+
+from stashbot.clock import Clock
+from stashbot.config import Settings
+from stashbot.core.chat_state import ChatState, ChatStateStore
+from stashbot.core.db import Database
+from stashbot.core.intake import AttachmentKind, IntakeItem
+from stashbot.core.messages import BotMessageStore, DeletionScheduler
+from stashbot.core.messenger import DeleteOutcome, Keyboard
+from stashbot.core.module import BaseModule, CallbackEvent, CommandEvent, CommandSpec, ModuleContext
+
+
+@dataclass
+class SentMessage:
+    chat_id: int
+    message_id: int
+    text: str
+    keyboard: Keyboard | None = None
+    reply_to: int | None = None
+    force_reply: bool = False
+    file_name: str | None = None
+    data: bytes | None = None
+
+
+class FakeMessenger:
+    def __init__(self) -> None:
+        self.sent: list[SentMessage] = []
+        self.edits: list[tuple[int, int, str, Keyboard | None]] = []
+        self.deleted: list[tuple[int, int]] = []
+        self.callback_answers: list[tuple[str, str | None, bool]] = []
+        self.delete_outcomes: dict[int, list[DeleteOutcome]] = {}
+        self.fail_send = False
+        self._next_id = 1000
+
+    def _id(self) -> int:
+        self._next_id += 1
+        return self._next_id
+
+    async def send_text(
+        self,
+        chat_id: int,
+        text: str,
+        *,
+        keyboard: Keyboard | None = None,
+        reply_to: int | None = None,
+        force_reply: bool = False,
+        silent: bool = False,
+    ) -> int:
+        if self.fail_send:
+            raise RuntimeError("send failed")
+        msg = SentMessage(chat_id, self._id(), text, keyboard, reply_to, force_reply)
+        self.sent.append(msg)
+        return msg.message_id
+
+    async def edit_text(
+        self, chat_id: int, message_id: int, text: str, *, keyboard: Keyboard | None = None
+    ) -> None:
+        self.edits.append((chat_id, message_id, text, keyboard))
+
+    async def delete_message(self, chat_id: int, message_id: int) -> DeleteOutcome:
+        queue = self.delete_outcomes.get(message_id)
+        outcome = queue.pop(0) if queue else DeleteOutcome.DELETED
+        if outcome is DeleteOutcome.DELETED:
+            self.deleted.append((chat_id, message_id))
+        return outcome
+
+    async def send_file(
+        self,
+        chat_id: int,
+        data: bytes,
+        file_name: str,
+        *,
+        caption: str | None = None,
+        reply_to: int | None = None,
+    ) -> int:
+        msg = SentMessage(
+            chat_id, self._id(), caption or "", reply_to=reply_to, file_name=file_name, data=data
+        )
+        self.sent.append(msg)
+        return msg.message_id
+
+    async def answer_callback(
+        self, callback_id: str, text: str | None = None, *, alert: bool = False
+    ) -> None:
+        self.callback_answers.append((callback_id, text, alert))
+
+    @property
+    def texts(self) -> list[str]:
+        return [m.text for m in self.sent]
+
+
+@dataclass(frozen=True)
+class FakeAttachment:
+    content: bytes = b"data"
+    kind: AttachmentKind = "photo"
+    mime: str | None = "image/jpeg"
+    file_name: str | None = None
+    size: int | None = None
+    fetch_error: Exception | None = None
+
+    async def fetch(self) -> bytearray:
+        if self.fetch_error is not None:
+            raise self.fetch_error
+        return bytearray(self.content)
+
+
+def make_item(
+    text: str | None = None,
+    *,
+    chat_id: int = 1,
+    message_id: int = 10,
+    attachments: Sequence[FakeAttachment] = (),
+    **kwargs: Any,
+) -> IntakeItem:
+    return IntakeItem(
+        source="telegram",
+        chat_id=chat_id,
+        message_ids=(message_id,),
+        received_at=datetime(2026, 12, 9, 8, 0, tzinfo=UTC),
+        text=text,
+        raw_caption=text,
+        attachments=tuple(attachments),
+        **kwargs,
+    )
+
+
+class RecordingModule(BaseModule):
+    """Configurable module that records everything it receives."""
+
+    name: ClassVar[str] = "rec"
+
+    def __init__(
+        self,
+        name: str = "rec",
+        *,
+        tags: frozenset[str] = frozenset(),
+        fallback: bool = False,
+        prefixes: frozenset[str] = frozenset(),
+        commands: Sequence[str] = (),
+        claim_text: str | None = None,
+        fail: bool = False,
+    ) -> None:
+        super().__init__()
+        self.name = name  # type: ignore[misc]
+        self.tags = tags  # type: ignore[misc]
+        self.is_fallback = fallback  # type: ignore[misc]
+        self.callback_prefixes = prefixes  # type: ignore[misc]
+        self._command_names = list(commands)
+        self._claim_text = claim_text
+        self._fail = fail
+        self.intakes: list[IntakeItem] = []
+        self.inputs: list[tuple[ChatState, IntakeItem]] = []
+        self.callbacks: list[CallbackEvent] = []
+        self.command_events: list[CommandEvent] = []
+        self.expired: list[ChatState] = []
+
+    def commands(self) -> Sequence[CommandSpec]:
+        return [CommandSpec(n, f"{n} command", self._on_command) for n in self._command_names]
+
+    async def _on_command(self, event: CommandEvent) -> None:
+        self.command_events.append(event)
+
+    async def claims(self, item: IntakeItem) -> bool:
+        return self._claim_text is not None and (item.text or "").startswith(self._claim_text)
+
+    async def handle_intake(self, item: IntakeItem) -> None:
+        if self._fail:
+            raise RuntimeError("module failure")
+        self.intakes.append(item)
+
+    async def handle_input(self, state: ChatState, item: IntakeItem) -> None:
+        self.inputs.append((state, item))
+
+    async def handle_callback(self, event: CallbackEvent) -> None:
+        self.callbacks.append(event)
+
+    async def on_state_expired(self, state: ChatState) -> None:
+        self.expired.append(state)
+
+
+@dataclass
+class Harness:
+    ctx: ModuleContext
+    messenger: FakeMessenger
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def make_context(db: Database, clock: Clock, settings: Settings | None = None) -> Harness:
+    messenger = FakeMessenger()
+    ctx = ModuleContext(
+        settings=settings or Settings(),
+        db=db,
+        clock=clock,
+        messenger=messenger,
+        chat_state=ChatStateStore(db, clock),
+        bot_messages=BotMessageStore(db, clock),
+        deletions=DeletionScheduler(db, clock),
+    )
+    return Harness(ctx, messenger)

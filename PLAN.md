@@ -158,17 +158,22 @@ class IntakeItem:
     media_group_id: str | None
     reply_to: BotMessageRef | None                       # Antwort auf eine eigene Bot-Nachricht
 
-class StashModule(Protocol):
-    name: str                                            # "vault", "finance", später "calendar"
-    db_name: str                                         # "core" | "vault"
-    def migrations(self) -> Sequence[Migration]: ...
-    def route_rules(self) -> Sequence[RouteRule]: ...    # Tags, Befehle, Fallback
-    def telegram_handlers(self) -> Sequence[BaseHandler]: ...  # Befehle + Callback-Präfix
-    async def handle_intake(self, item: IntakeItem, ctx: ModuleContext) -> None: ...
-    async def handle_text_input(self, state: ChatState, text: str, ctx: ModuleContext) -> bool: ...
+class BaseModule:                                         # core/module.py, Defaults = No-op
+    name: ClassVar[str]                                  # "vault", "finance", später "calendar"
+    tags: ClassVar[frozenset[str]]                       # Routing-Tags, z. B. {"private"}
+    is_fallback: ClassVar[bool]                          # finance in v1
+    callback_prefixes: ClassVar[frozenset[str]]          # z. B. {"fi", "fr"}
+    def migrations(self) -> Sequence[Migration]: ...     # für stashbot.db; eigene DBs in setup()
+    async def setup(self, ctx: ModuleContext) -> None: ...
+    def commands(self) -> Sequence[CommandSpec]: ...     # Telegram-unabhängig (CommandEvent)
     def jobs(self) -> Sequence[JobSpec]: ...             # z. B. Analyse 06:00, Review 09:00
-    def web_router(self) -> APIRouter | None: ...
+    async def claims(self, item: IntakeItem) -> bool: ...          # Muster-Regel (§3.2 Schritt 5)
+    async def handle_intake(self, item: IntakeItem) -> None: ...
+    async def handle_input(self, state: ChatState, item: IntakeItem) -> None: ...
+    async def handle_callback(self, event: CallbackEvent) -> None: ...
+    async def on_state_expired(self, state: ChatState) -> None: ...
     def register_cli(self, sub: argparse._SubParsersAction) -> None: ...
+    # (M6) def web_router(self) -> APIRouter | None
 ```
 
 Ein neues Modul (z. B. `calendar`) besteht nur aus einer Klasse plus einem Eintrag in
@@ -177,21 +182,27 @@ an denselben Router.
 
 ### 3.2 Routing-Reihenfolge (`IntakeRouter`)
 
-Die erste passende Regel gewinnt:
+Die erste passende Regel gewinnt. In der Umsetzung (M1) gehen explizite Privatsphäre-Signale
+vor: Ein Tag oder der Private-Modus darf nie von einer wartenden Eingabe oder einer Antwort
+verschluckt werden und so bei Finance landen.
 
-1. **Wartende Eingabe** in `chat_state` (z. B. „neuen Betrag für Beleg 42 eingeben“) → das Modul,
-   dem diese Eingabe gehört.
-2. **Antwort auf eine Bot-Nachricht** (`reply_to` → `bot_messages`) → das Modul, das diese
-   Nachricht geschickt hat (z. B. Freitext-Korrektur auf eine Review-Karte).
-3. **Expliziter Tag** im ersten Token oder `#private` an beliebiger Stelle. Der Abgleich ignoriert
-   Groß- und Kleinschreibung: `private`, `#private`, `/private` → `vault`. Der restliche Text wird
-   der Vault-Titel. (Später z. B. `#termin` → `calendar`.)
-4. **Aktiver Chat-Modus** `vault` (nach `/private`, bis `/done` oder Timeout von standardmäßig
+1. **Expliziter Tag** im ersten Token oder `#tag` an beliebiger Stelle. Der Abgleich ignoriert
+   Groß- und Kleinschreibung: `private`, `#private`, `/private[@bot]` → `vault`. Der restliche
+   Text wird der Vault-Titel. Ein bloßes Wort mitten im Satz zählt nicht. (Später z. B.
+   `#termin` → `calendar`.)
+2. **Aktiver Chat-Modus** `vault` (nach `/private`, bis `/done` oder Timeout von standardmäßig
    10 min, jede Nachricht verlängert ihn). Der Modus liegt in der DB, damit nach einem Neustart
    nicht plötzlich Fotos bei Finance landen.
-5. **Text mit `#<Nummer>`** (z. B. „Bei #2 …“), während es offene Review-Einträge gibt →
-   `finance` als Korrektur.
+3. **Wartende Eingabe** in `chat_state` (z. B. „neuen Betrag für Beleg 42 eingeben“), nur für
+   reine Textnachrichten → das Modul, dem diese Eingabe gehört.
+4. **Antwort auf eine Bot-Nachricht** (`reply_to` → `bot_messages`) → das Modul, das diese
+   Nachricht geschickt hat (z. B. Freitext-Korrektur auf eine Review-Karte).
+5. **Ein Modul beansprucht den Eingang** (`claims()`), z. B. Text mit `#<Nummer>` während eines
+   offenen Reviews → `finance` als Korrektur.
 6. **Fallback** → `finance` (neuer Beleg).
+
+Wirft ein Modul eine Exception, meldet der Dispatcher den Fehler im Chat, leitet aber **nie**
+an ein anderes Modul weiter.
 
 **Album-Collector:** Telegram hängt die Caption nur an *ein* Foto eines Albums. Der Collector
 sammelt deshalb alle Updates mit derselben `media_group_id` (Debounce 1,5 s) und routet die
@@ -812,7 +823,7 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
   uvicorn, jinja2, python-multipart, pillow, httpx), `config.py`, `logging_utils.py`, `clock.py`,
   `core/db.py` und `core/migrations.py`, CLI-Gerüst, `AGENTS.md`, `config.example.toml`,
   `.gitignore`.
-- [ ] **M1 – Core-Intake:** Telegram-App (Long-Polling), Access-Control, `IntakeItem`,
+- [x] **M1 – Core-Intake:** Telegram-App (Long-Polling), Access-Control, `IntakeItem`,
   Album-Collector, `IntakeRouter`, `chat_state`, `bot_messages`, Sweeper für
   `scheduled_deletions`, Modul-Registry und Scheduler (inklusive Nachholen).
 - [ ] **M2 – Vault (Bot + CLI):** `crypto.py`, `keyfile.py`, `store.py`, `vault.db`, `ingest`

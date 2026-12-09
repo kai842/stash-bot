@@ -1,7 +1,7 @@
 """Command line entry point: ``stashbot <command>``.
 
 Commands (milestone in brackets until implemented):
-  bot              run the Telegram bot incl. scheduler            [M1]
+  bot              run the Telegram bot incl. scheduler
   web              run the web app (FastAPI/uvicorn)               [M6]
   vault …          init | passwd | list | export | delete | verify  [M2]
   db migrate       create/upgrade the databases
@@ -22,7 +22,7 @@ from stashbot.config import Settings, load_settings
 from stashbot.core.db import Database
 from stashbot.core.migrations import apply_migrations
 from stashbot.core.paths import ensure_data_dirs
-from stashbot.core.schema import CORE_MIGRATIONS
+from stashbot.core.registry import build_modules, core_db_migrations
 from stashbot.logging_utils import setup_logging
 
 MIN_PASSWORD_LENGTH = 10
@@ -76,7 +76,7 @@ async def migrate(settings: Settings) -> list[str]:
     ensure_data_dirs(settings.storage)
     db = await Database.open(settings.storage.core_db_path)
     try:
-        ran = await apply_migrations(db, CORE_MIGRATIONS)
+        ran = await apply_migrations(db, core_db_migrations(build_modules(settings)))
     finally:
         await db.close()
     return [f"{m.module} v{m.version}" for m in ran]
@@ -116,8 +116,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             labels = asyncio.run(migrate(settings))
             print("Migriert: " + ", ".join(labels) if labels else "Datenbank ist aktuell.")
             return 0
-        case "bot" | "web" | "vault":
-            milestone = {"bot": "M1", "web": "M6", "vault": "M2"}[args.command]
+        case "bot":
+            from stashbot.sources.telegram.app import run_bot
+
+            return run_bot(settings)
+        case "web" | "vault":
+            milestone = {"web": "M6", "vault": "M2"}[args.command]
             print(
                 f"'{args.command}' ist noch nicht implementiert (Meilenstein {milestone}).",
                 file=sys.stderr,
