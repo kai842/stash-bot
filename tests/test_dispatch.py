@@ -128,3 +128,22 @@ async def test_core_jobs(core_db: Database, clock: FrozenClock) -> None:
         await job.run()
     assert harness.messenger.deleted == [(1, 77)]  # type: ignore[attr-defined]
     assert [s.module for s in vault.expired] == ["vault"]
+
+
+async def test_prune_removes_expired_sessions_and_old_attempts(
+    core_db: Database, clock: FrozenClock
+) -> None:
+    dispatcher, _ = await _dispatcher(core_db, clock, RecordingModule("a"))
+    await core_db.execute(
+        "INSERT INTO web_sessions (id_hash, csrf_token, created_at, last_seen_at, expires_at)"
+        " VALUES ('old', 'c', 't', 't', '2026-12-01T00:00:00Z'),"
+        " ('live', 'c', 't', 't', '2027-01-01T00:00:00Z')"
+    )
+    await core_db.execute(
+        "INSERT INTO auth_attempts (scope, client, at, success) VALUES"
+        " ('web', 'x', '2026-10-01T00:00:00Z', 0), ('web', 'x', '2026-12-08T00:00:00Z', 0)"
+    )
+    (prune,) = [j for j in dispatcher.jobs() if j.name == "core.prune"]
+    await prune.run()
+    assert await core_db.fetch_value("SELECT group_concat(id_hash) FROM web_sessions") == "live"
+    assert await core_db.fetch_value("SELECT COUNT(*) FROM auth_attempts") == 1

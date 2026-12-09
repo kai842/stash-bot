@@ -1,6 +1,7 @@
-"""Finance module – Phase A: intake, intake card, categories (PLAN.md §5.1).
+"""Finance module (PLAN.md §5.1): intake, analysis, review and booking.
 
-Analysis (M4) and review (M5) plug into the same module later.
+Phase A (intake card) lives here, Phase B in ``analysis``, Phase C/D in ``review_flow`` and
+``ledger``.
 """
 
 from __future__ import annotations
@@ -26,7 +27,8 @@ from stashbot.core.module import (
     ModuleContext,
 )
 from stashbot.core.money import AmountError, find_amount_in_text, format_cents, parse_amount
-from stashbot.modules.finance import cards
+from stashbot.core.scheduler import JobRunStore
+from stashbot.modules.finance import cards, review_cards
 from stashbot.modules.finance.analysis.client import GeminiClient, LLMClient, LLMUnavailableError
 from stashbot.modules.finance.analysis.service import (
     AnalysisError,
@@ -35,8 +37,11 @@ from stashbot.modules.finance.analysis.service import (
 )
 from stashbot.modules.finance.analysis.usage import UsageRecorder, combine
 from stashbot.modules.finance.files import FinanceFiles, sha256_hex
-from stashbot.modules.finance.models import AppliesTo, Receipt
+from stashbot.modules.finance.ledger import Ledger
+from stashbot.modules.finance.models import AppliesTo, Receipt, ReceiptStatus
 from stashbot.modules.finance.repo import CategoryNameError, FinanceRepo
+from stashbot.modules.finance.review import ReviewStore
+from stashbot.modules.finance.review_flow import ReviewFlow
 from stashbot.modules.finance.schema import FINANCE_MIGRATIONS
 
 log = logging.getLogger(__name__)
@@ -62,18 +67,22 @@ PURPOSE_LABELS = {
     "correction": "Korrekturen",
 }
 NOT_EDITABLE = "Dieser Beleg ist schon in Analyse oder erledigt – Änderungen im Review."
+REVIEW_JOB = "finance.review"
 
 
 class FinanceModule(BaseModule):
     name: ClassVar[str] = "finance"
     is_fallback: ClassVar[bool] = True
-    callback_prefixes: ClassVar[frozenset[str]] = frozenset({cards.PREFIX})
+    callback_prefixes: ClassVar[frozenset[str]] = frozenset({cards.PREFIX, review_cards.PREFIX})
 
     def __init__(self, client_factory: Callable[[], LLMClient] | None = None) -> None:
         super().__init__()
         self._repo: FinanceRepo | None = None
         self._files: FinanceFiles | None = None
         self._analysis: AnalysisService | None = None
+        self._ledger: Ledger | None = None
+        self._reviews: ReviewStore | None = None
+        self.review = ReviewFlow(self)
         self._client_factory = client_factory  # tests inject a fake LLM client
 
     def migrations(self) -> Sequence[Migration]:
@@ -92,6 +101,8 @@ class FinanceModule(BaseModule):
             usage=UsageRecorder(ctx.db, ctx.clock, ctx.settings.ai.prices),
             client_factory=self._client_factory or self._gemini_client,
         )
+        self._ledger = Ledger(self._repo, self._files, ctx.settings, ctx.clock)
+        self._reviews = ReviewStore(self._repo, ctx.clock)
 
     def _gemini_client(self) -> LLMClient:
         ai = self.ctx.settings.ai
@@ -107,6 +118,18 @@ class FinanceModule(BaseModule):
         if self._analysis is None:
             raise RuntimeError("Finance-Modul nicht initialisiert")
         return self._analysis
+
+    @property
+    def ledger(self) -> Ledger:
+        if self._ledger is None:
+            raise RuntimeError("Finance-Modul nicht initialisiert")
+        return self._ledger
+
+    @property
+    def reviews(self) -> ReviewStore:
+        if self._reviews is None:
+            raise RuntimeError("Finance-Modul nicht initialisiert")
+        return self._reviews
 
     @property
     def repo(self) -> FinanceRepo:
@@ -130,7 +153,15 @@ class FinanceModule(BaseModule):
             SUPPORTED_DOCUMENT_MIMES
         )
 
+    async def claims(self, item: IntakeItem) -> bool:
+        """``#2 Betrag 12,50`` refers to the current review round."""
+        return await self.review.claims(item)
+
     async def handle_intake(self, item: IntakeItem) -> None:
+        targets = await self.review.correction_targets(item)
+        if targets is not None:
+            await self.review.correct(item, targets)
+            return
         if item.attachments and not all(self.supports(a) for a in item.attachments):
             await self.ctx.messenger.send_text(
                 item.chat_id, UNSUPPORTED, reply_to=item.message_ids[0]
@@ -247,6 +278,9 @@ class FinanceModule(BaseModule):
     # --- callbacks -----------------------------------------------------------------------------
 
     async def handle_callback(self, event: CallbackEvent) -> None:
+        if event.data.prefix == review_cards.PREFIX:
+            await self.review.handle_callback(event)
+            return
         messenger = self.ctx.messenger
         data = event.data
         try:
@@ -267,12 +301,7 @@ class FinanceModule(BaseModule):
         view: dict[str, Any] = {}
         match data.op:
             case "t":
-                new_type = "income" if receipt.type == "expense" else "expense"
-                category = await self.repo.category(receipt.category_id)
-                updates: dict[str, Any] = {"type": new_type, "type_set_by_user": 1}
-                if category is not None and not category.fits(new_type):
-                    updates.update(category_id=None, category_set_by_user=0)
-                await self.repo.update_receipt(receipt.id, **updates)
+                await self.toggle_type(receipt)
                 view = {"expanded": True}
             case "c":
                 category = await self.repo.category(data.int_arg(1))
@@ -301,13 +330,13 @@ class FinanceModule(BaseModule):
                 )
                 view = {"expanded": True}
             case "n":
-                await self._ask(event, receipt, "new_category", ASK_CATEGORY)
+                await self.ask(event, receipt, "new_category", ASK_CATEGORY.format(rid=receipt.id))
             case "a":
-                await self._ask(event, receipt, "amount", ASK_AMOUNT)
+                await self.ask(event, receipt, "amount", ASK_AMOUNT.format(rid=receipt.id))
             case "d":
                 view = {"confirm_discard": True}
             case "x":
-                await self._discard(receipt)
+                await self.discard(receipt)
                 answer = "Verworfen."
             case "e":
                 view = {"expanded": True}
@@ -316,10 +345,26 @@ class FinanceModule(BaseModule):
         await messenger.answer_callback(event.callback_id, answer)
         await self._refresh(receipt.id, event.chat_id, event.message_id, **view)
 
-    async def _ask(self, event: CallbackEvent, receipt: Receipt, action: str, text: str) -> None:
-        prompt_id = await self.ctx.messenger.send_text(
-            event.chat_id, text.format(rid=receipt.id), force_reply=True
-        )
+    async def toggle_type(self, receipt: Receipt) -> None:
+        new_type = "income" if receipt.type == "expense" else "expense"
+        category = await self.repo.category(receipt.category_id)
+        updates: dict[str, Any] = {"type": new_type, "type_set_by_user": 1}
+        if category is not None and not category.fits(new_type):
+            updates.update(category_id=None, category_set_by_user=0)
+        await self.repo.update_receipt(receipt.id, **updates)
+
+    async def ask(
+        self,
+        event: CallbackEvent,
+        receipt: Receipt,
+        action: str,
+        text: str,
+        *,
+        card: str = "intake",
+        confirm_after: bool = False,
+    ) -> None:
+        """ForceReply prompt; the answer arrives in ``handle_input`` (state in SQLite)."""
+        prompt_id = await self.ctx.messenger.send_text(event.chat_id, text, force_reply=True)
         await self.ctx.bot_messages.record(
             event.chat_id, prompt_id, self.name, "prompt", receipt.id
         )
@@ -330,17 +375,27 @@ class FinanceModule(BaseModule):
             INPUT_TTL,
             action=action,
             ref_id=receipt.id,
-            payload={"card_id": event.message_id, "prompt_id": prompt_id},
+            payload={
+                "card_id": event.message_id,
+                "prompt_id": prompt_id,
+                "card": card,
+                "confirm_after": confirm_after,
+            },
         )
 
-    async def _discard(self, receipt: Receipt) -> None:
-        if not await self.repo.transition(receipt.id, "discarded", expected=("pending",)):
-            return
-        for attachment in await self.repo.attachments_for_receipt(receipt.id):
-            if attachment.file_path:
-                self.files.delete(attachment.file_path)
-            await self.repo.mark_attachment_deleted(attachment.id)
+    async def discard(
+        self, receipt: Receipt, *, expected: tuple[ReceiptStatus, ...] = ("pending",)
+    ) -> bool:
+        if not await self.repo.transition(receipt.id, "discarded", expected=expected):
+            return False
+        await self.ledger.finalize_files(receipt.id)  # deletes the inbox file(s)
         log.info("Finance: Beleg %d verworfen", receipt.id)
+        return True
+
+    async def on_state_expired(self, state: ChatState) -> None:
+        prompt_id = state.payload.get("prompt_id")
+        if state.kind == "await_input" and prompt_id:
+            await self.ctx.deletions.schedule(state.chat_id, int(prompt_id), timedelta(0))
 
     # --- text input (new category, amount) -----------------------------------------------------
 
@@ -393,7 +448,15 @@ class FinanceModule(BaseModule):
             if message_id:
                 await self.ctx.deletions.schedule(item.chat_id, int(message_id), timedelta(0))
         card_id = state.payload.get("card_id")
-        if card_id:
+        if state.payload.get("card") == "review":
+            if card_id:
+                await self.review.refresh(receipt.id, chat_id=item.chat_id, message_id=int(card_id))
+            if state.payload.get("confirm_after") and state.action == "amount":
+                booked = await self.review.confirm_after_input(receipt.id)
+                confirmation += f" · {booked}" if booked else ""
+            else:
+                await self.review.after_change(receipt)
+        elif card_id:
             await self._refresh(receipt.id, item.chat_id, int(card_id))
         await self.ctx.messenger.send_text(item.chat_id, confirmation, silent=True)
 
@@ -405,6 +468,7 @@ class FinanceModule(BaseModule):
             CommandSpec(
                 "analyze", "Offene Belege analysieren (/analyze now = sofort)", self._cmd_analyze
             ),
+            CommandSpec("review", "Offene Belege prüfen und buchen", self._cmd_review),
             CommandSpec("usage", "KI-Verbrauch und Kosten", self._cmd_usage),
         ]
 
@@ -425,6 +489,15 @@ class FinanceModule(BaseModule):
                 every=timedelta(seconds=settings.ai.poll_interval_seconds),
                 first_delay=timedelta(seconds=60),
             ),
+            JobSpec(
+                REVIEW_JOB, self._job_review, daily_at=settings.finance.review_time, catch_up=True
+            ),
+            JobSpec(
+                "finance.maintenance",
+                self._job_maintenance,
+                daily_at=settings.finance.maintenance_time,
+                catch_up=True,
+            ),
         ]
 
     async def _job_analysis(self) -> None:
@@ -441,7 +514,7 @@ class FinanceModule(BaseModule):
         if result.failed:
             await self._after_analysis(AnalysisReport(failed=result.failed))
         if result.submitted:
-            await self._refresh_cards(await self._submitted_ids(result.job_id))
+            await self.refresh_intake_cards(await self._submitted_ids(result.job_id))
 
     async def _job_poll(self) -> None:
         for report in await self.analysis.poll():
@@ -455,7 +528,7 @@ class FinanceModule(BaseModule):
         )
         return [r["id"] for r in rows]
 
-    async def _refresh_cards(self, receipt_ids: Sequence[int]) -> None:
+    async def refresh_intake_cards(self, receipt_ids: Sequence[int]) -> None:
         for receipt_id in receipt_ids:
             for chat_id, message_id in await self.ctx.bot_messages.messages_for(
                 self.name, "intake_card", receipt_id
@@ -466,16 +539,46 @@ class FinanceModule(BaseModule):
                     log.info("Karte von Beleg %d nicht aktualisierbar", receipt_id)
 
     async def _after_analysis(self, report: AnalysisReport) -> None:
-        """Update intake cards and tell the user; the review itself follows in M5."""
-        await self._refresh_cards(report.touched + report.retrying)
-        if not report.touched:
+        """Update the cards; start the review if it is due (PLAN.md §5.1 Phase C)."""
+        await self.refresh_intake_cards(report.touched + report.retrying)
+        for receipt_id in report.touched + report.retrying:
+            await self.review.refresh(receipt_id)
+        jobs = JobRunStore(self.ctx.db, self.ctx.clock)
+        run = await jobs.get(REVIEW_JOB)
+        due = bool(run and run.payload.get("review_due"))
+        local_now = self.ctx.clock.now().astimezone(self.ctx.settings.storage.tz)
+        late = local_now.time() >= self.ctx.settings.finance.review_time
+        if due and not await self.analysis.open_jobs():
+            await jobs.set_payload(REVIEW_JOB, {})
+            await self._start_review()
+        elif report.touched and late and not due:
+            await self._start_review()
+
+    async def _start_review(self) -> None:
+        chat_id = self._owner_chat()
+        if chat_id is not None:
+            await self.review.start_round(chat_id, announce_empty=False)
+
+    def _owner_chat(self) -> int | None:
+        chats = self.ctx.settings.telegram.allowed_chat_ids
+        return chats[0] if chats else None
+
+    async def _job_review(self) -> None:
+        """09:00: review now – or right after the batch if it is still running."""
+        if await self.analysis.open_jobs():
+            await JobRunStore(self.ctx.db, self.ctx.clock).set_payload(
+                REVIEW_JOB, {"review_due": True}
+            )
+            log.info("Finance: Review wartet auf laufenden Batch")
             return
-        parts = []
-        if report.analysed:
-            parts.append(f"✅ {len(report.analysed)} Beleg(e) analysiert")
-        if report.failed:
-            parts.append(f"⚠️ {len(report.failed)} nicht lesbar (manuell ausfüllen)")
-        await self._notify("🤖 " + ", ".join(parts) + ".")
+        await self._start_review()
+
+    async def _job_maintenance(self) -> None:
+        await self.ledger.maintenance()
+        await self.analysis.cleanup_remote_files()
+
+    async def _cmd_review(self, event: CommandEvent) -> None:
+        await self.review.start_round(event.chat_id, announce_empty=True)
 
     async def _notify(self, text: str) -> None:
         for chat_id in self.ctx.settings.telegram.allowed_chat_ids[:1]:
@@ -493,8 +596,10 @@ class FinanceModule(BaseModule):
                     event.chat_id, f"🤖 Analysiere {len(pending)} Beleg(e) sofort …", silent=True
                 )
                 report = await self.analysis.analyze_sync()
-                await self._refresh_cards(report.touched + report.retrying)
+                await self.refresh_intake_cards(report.touched + report.retrying)
                 await messenger.send_text(event.chat_id, sync_summary(report))
+                if report.touched:
+                    await self.review.start_round(event.chat_id, announce_empty=False)
                 return
             result = await self.analysis.submit_batch()
         except LLMUnavailableError as exc:
@@ -503,7 +608,7 @@ class FinanceModule(BaseModule):
         except AnalysisError:
             await messenger.send_text(event.chat_id, ANALYSIS_FAILED)
             return
-        await self._refresh_cards(await self._submitted_ids(result.job_id) + result.failed)
+        await self.refresh_intake_cards(await self._submitted_ids(result.job_id) + result.failed)
         text = (
             f"🤖 Batch mit {result.submitted} Beleg(en) gestartet (50 % günstiger, dauert "
             "Minuten bis Stunden). Ich melde mich, wenn er fertig ist."
@@ -558,4 +663,4 @@ def sync_summary(report: AnalysisReport) -> str:
         parts.append(f"🔁 {len(report.retrying)} erneut beim nächsten Lauf")
     if report.failed:
         parts.append(f"⚠️ {len(report.failed)} nicht lesbar")
-    return "🤖 " + ", ".join(parts) + ". Das Review kommt um 09:00 (bzw. per /review)."
+    return "🤖 " + ", ".join(parts) + "."

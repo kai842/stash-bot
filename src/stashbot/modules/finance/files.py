@@ -1,4 +1,4 @@
-"""Receipt files under ``data/finance`` (inbox now; archive/cleanup in M5).
+"""Receipt files under ``data/finance``: short-lived inbox, long-term archive.
 
 Paths in the database are relative to ``data/finance`` and always validated to stay inside it.
 """
@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import os
 import secrets
+import time
 from pathlib import Path
 
 from stashbot.core.mime import extension_for
@@ -64,3 +65,56 @@ class FinanceFiles:
     def delete(self, relative: str) -> None:
         with contextlib.suppress(FileNotFoundError):
             self.resolve(relative).unlink()
+
+    async def move_to_archive(self, relative: str, year: int, month: int) -> str:
+        """Move an inbox file to ``archive/YYYY/MM/``; idempotent (already moved → same path).
+
+        Returns the new relative path. Raises ``FileNotFoundError`` if the file is in neither
+        place.
+        """
+        return await asyncio.to_thread(self._archive, relative, year, month)
+
+    def _archive(self, relative: str, year: int, month: int) -> str:
+        source = self.resolve(relative)
+        target_rel = f"archive/{year:04d}/{month:02d}/{source.name}"
+        target = self.resolve(target_rel)
+        if source.exists():
+            ensure_dir(target.parent)
+            os.replace(source, target)
+            _fsync_dir(target.parent)
+        elif not target.exists():
+            raise FileNotFoundError(relative)
+        return target_rel
+
+    def inbox_files(self) -> list[tuple[str, float]]:
+        """``(relative path, age in seconds)`` of every file in the inbox."""
+        now = time.time()
+        if not self.inbox.exists():
+            return []
+        return [
+            (f"inbox/{path.name}", now - path.stat().st_mtime)
+            for path in self.inbox.iterdir()
+            if path.is_file()
+        ]
+
+
+def _fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def clear_dir(path: Path, older_than_seconds: float) -> int:
+    """Delete plain files older than the given age (for ``data/tmp``); returns the count."""
+    if not path.exists():
+        return 0
+    now = time.time()
+    removed = 0
+    for entry in path.iterdir():
+        if entry.is_file() and now - entry.stat().st_mtime > older_than_seconds:
+            with contextlib.suppress(FileNotFoundError):
+                entry.unlink()
+                removed += 1
+    return removed

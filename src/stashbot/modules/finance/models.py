@@ -18,6 +18,8 @@ OPEN_STATUSES: tuple[ReceiptStatus, ...] = (
     "awaiting_review",
     "analysis_failed",
 )
+# Statuses shown (and actionable) in the review.
+REVIEWABLE: tuple[ReceiptStatus, ...] = ("awaiting_review", "analysis_failed")
 # Allowed status transitions (PLAN.md §5.1). Anything else is a bug.
 TRANSITIONS: dict[ReceiptStatus, frozenset[ReceiptStatus]] = {
     "pending": frozenset({"batch_submitted", "awaiting_review", "analysis_failed", "discarded"}),
@@ -85,8 +87,11 @@ class Receipt:
     suggested_category: str | None
     confidence: float | None
     confidence_warning: str | None
+    original_amount_minor: int | None
+    original_currency: str | None
     analysis_attempts: int
     last_error: str | None
+    review_round_id: int | None
     review_number: int | None
     transaction_id: int | None
 

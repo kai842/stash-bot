@@ -481,6 +481,23 @@ entschlüsselt die Web-App die Metadaten im RAM, um sie zu sortieren und anzuzei
     Schema eine Liste von Patches.
   - Kommt der Batch nach 09:00, schickt der Bot die Review-Nachrichten **sofort nach der
     Ingestion** (Flag `review_due` in `job_runs`). `/review` geht jederzeit manuell.
+  - **Umsetzung (M5):**
+    - Callbacks zusätzlich: `cs` Kategorie setzen, `sc` vorgeschlagene (neue) Kategorie
+      anlegen, `n` neue Kategorie per ForceReply, `v` zurück, Runden-Aktionen
+      `fr:all|allx|alln:<runde>`. „Alle offenen buchen“ fragt einmal nach (zwei Taps).
+    - Startzeitpunkt: 09:00-Job. Läuft dann noch ein Batch, wird `review_due` gesetzt und das
+      Review folgt direkt nach der Ingestion. Ergebnisse, die nach 09:00 kommen (z. B. nach
+      einem manuellen `/analyze`) oder von `/analyze now`, starten sofort eine neue Runde.
+    - Korrektur-Eingang: Antwort auf eine Review-, Eingangs- oder (abgelaufene)
+      Eingabe-Karte, oder Text, der mit `#n` beginnt (Claim des Finance-Moduls, nur bei
+      offener Runde). Ist die Anweisung nur ein Betrag („12,50“, „Betrag 3 €“), wird er ohne
+      KI übernommen. Das funktioniert auch ohne API-Key.
+    - Die korrigierte Karte wird neu unter die Antwort gesendet, die alte gelöscht.
+    - Nennt eine Korrektur eine bestehende Kategorie des anderen Typs (z. B. „Erstattung“),
+      wechselt der Typ mit.
+    - `🖼️ Beleg` schickt die Datei als Antwort, sie wird nach 10 min wieder gelöscht.
+    - `🔁 Neu` setzt den Beleg auf `pending` mit frischem Versuchszähler und analysiert ihn
+      sofort einzeln (ohne API-Key: im nächsten Batch).
   - Am nächsten Tag kommen noch offene Einträge einer alten Runde in die neue Runde und werden neu
     nummeriert. Alte Karten bekommen dann einen Hinweis „→ jetzt #n“.
 - **Phase D (Bestätigen):** In einer Transaktion: `INSERT transactions` → `receipts.status =
@@ -498,6 +515,11 @@ entschlüsselt die Web-App die Metadaten im RAM, um sie zu sortieren und anzuzei
 - **Wartung (täglich 03:30):** Verworfene oder bestätigte Inbox-Reste löschen, Waisen-Dateien
   ohne DB-Zeile löschen, `data/tmp/` leeren, Gemini-Files älter als 24 h remote löschen, alte
   `auth_attempts` und `web_sessions` entfernen.
+  - Umsetzung: Halb abgeschlossene Belege werden über dieselbe idempotente Dateiaktion
+    nachgezogen. Waisen und `data/tmp`-Dateien erst ab 1 h Alter (Schutz vor gerade
+    geschriebenen Dateien). Remote werden die Uploads abgebrochener oder fehlgeschlagener
+    Batches gelöscht (die anderen löscht schon die Ingestion). `web_sessions` und
+    `auth_attempts` (> 30 Tage) räumt der Core-Job `core.prune` alle 6 h auf.
 
 ### 5.2 Vault (`VaultService.ingest`)
 
@@ -854,7 +876,7 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
 - [x] **M4 – KI-Analyse:** Abgleich mit der Doku (Modell, Preise, Batch-Format), `LLMClient` und
   `GeminiClient`, Vorverarbeitung, Prompt und Schema, Batch-Submit, -Poll, -Reconcile und
   -Ingest, Fallback, `/analyze`, `/analyze now`, `ai_usage`, `/usage`.
-- [ ] **M5 – Review & Abschluss:** Review-Runden um 09:00 bzw. nach dem Batch, Karten und
+- [x] **M5 – Review & Abschluss:** Review-Runden um 09:00 bzw. nach dem Batch, Karten und
   Aktionen, Betragseingabe, „Preis fehlt“-Ablauf, Freitext-Korrektur mit Patch, „Alle bestätigen“, Bestätigen →
   Transaktion, Archivieren oder Löschen, Wartungsjob.
 - [ ] **M6 – Web-Grundlage & Finance-UI:** FastAPI-Factory, Auth, Sessions, CSRF, Header,

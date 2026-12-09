@@ -11,6 +11,7 @@ import logging
 from collections.abc import Sequence
 from datetime import timedelta
 
+from stashbot.clock import to_iso
 from stashbot.core.intake import IntakeItem
 from stashbot.core.module import (
     BaseModule,
@@ -29,6 +30,7 @@ STATE_EXPIRY_INTERVAL = timedelta(seconds=30)
 ERROR_TEXT = "⚠️ Das konnte ich nicht verarbeiten. Details stehen im Server-Log."
 NO_MODULE_TEXT = "Dafür ist kein Modul aktiv."
 CORE_COMMANDS = ("start", "help", "cancel")
+AUTH_ATTEMPT_RETENTION = timedelta(days=30)
 
 
 class DuplicateRegistrationError(ValueError):
@@ -184,3 +186,8 @@ class Dispatcher:
 
     async def _prune(self) -> None:
         await self.ctx.bot_messages.prune()
+        now = self.ctx.clock.now()
+        await self.ctx.db.execute("DELETE FROM web_sessions WHERE expires_at < ?", (to_iso(now),))
+        await self.ctx.db.execute(
+            "DELETE FROM auth_attempts WHERE at < ?", (to_iso(now - AUTH_ATTEMPT_RETENTION),)
+        )

@@ -88,7 +88,10 @@ async def test_batch_round_trip(env: Env) -> None:
     (name,) = env.llm.batches
     env.llm.finish(name)
     await env.job("finance.poll")
-    assert env.messenger.sent[-1].text.startswith("🤖 ✅ 1 Beleg(e) analysiert")
+    # 09:00 Berlin already passed → the review starts right after the ingestion
+    texts = [m.text for m in env.messenger.sent[2:]]
+    assert texts[0].startswith("📋 <b>Review</b> · 1 Eintrag")
+    assert "14,50 €" in texts[1] and "#1" in texts[1]
     card = env.messenger.edits[-1][2]
     assert "14,50 €" in card and "Drogerie" in card and "Analysiert" in card
     receipt = await env.finance.repo.receipt(1)

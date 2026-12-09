@@ -40,6 +40,11 @@ from stashbot.modules.finance.analysis.client import (
     Part,
     TextPart,
 )
+from stashbot.modules.finance.analysis.correction import (
+    CorrectionResult,
+    correction_request,
+    parse_correction,
+)
 from stashbot.modules.finance.analysis.preprocess import PreprocessError, prepare
 from stashbot.modules.finance.analysis.prompt import SYSTEM_INSTRUCTION, context_text
 from stashbot.modules.finance.analysis.schemas import (
@@ -49,7 +54,7 @@ from stashbot.modules.finance.analysis.schemas import (
 )
 from stashbot.modules.finance.analysis.usage import UsageRecorder
 from stashbot.modules.finance.files import FinanceFiles
-from stashbot.modules.finance.models import Receipt, ReceiptStatus
+from stashbot.modules.finance.models import REVIEWABLE, Receipt, ReceiptStatus
 from stashbot.modules.finance.repo import FinanceRepo
 
 log = logging.getLogger(__name__)
@@ -534,6 +539,66 @@ class AnalysisService:
         now = self._now()
         await self._set_job(job_id, state="ingested", completed_at=now, ingested_at=now)
         return report
+
+    async def reset_for_reanalysis(self, receipt_id: int) -> bool:
+        """Review → pending with a fresh attempt budget (user pressed "🔁 Neu")."""
+        changed = await self._repo.transition(receipt_id, "pending", expected=REVIEWABLE)
+        if changed:
+            await self._repo.update_receipt(
+                receipt_id, analysis_attempts=0, last_error=None, confidence_warning=None
+            )
+        return changed
+
+    # --- corrections ---------------------------------------------------------------------------
+
+    async def correct(
+        self,
+        drafts: list[dict[str, Any]],
+        categories: list[str],
+        instruction: str,
+        receipt_ids: Sequence[int],
+    ) -> CorrectionResult:
+        """One synchronous call: drafts + instruction → validated patches (no file sent)."""
+        client = self.client()
+        today = self._clock.now().astimezone(self._settings.storage.tz).date()
+        request = correction_request(drafts, categories, instruction, today)
+        response = await client.generate(self.model, request)
+        await self._usage.record(
+            "correction",
+            self.model,
+            response.usage,
+            batch=False,
+            receipt_id=receipt_ids[0] if len(receipt_ids) == 1 else None,
+        )
+        if response.error or not response.text:
+            raise AnalysisError(response.error or "leere Antwort")
+        try:
+            return parse_correction(response.text)
+        except ValidationError as exc:
+            raise AnalysisError("ungültige Korrektur-Antwort") from exc
+
+    # --- maintenance ---------------------------------------------------------------------------
+
+    async def cleanup_remote_files(self) -> int:
+        """Delete uploads of jobs that ended without ingestion (they expire after 48 h anyway)."""
+        rows = await self._db.fetch_all(
+            "SELECT id, input_file FROM ai_batch_jobs WHERE mode = 'batch'"
+            " AND state IN ('failed', 'cancelled', 'expired')"
+            " AND input_file IS NOT NULL AND input_file != '[]'"
+        )
+        if not rows:
+            return 0
+        try:
+            self.client()
+        except LLMUnavailableError:
+            return 0
+        count = 0
+        for row in rows:
+            names = json.loads(row["input_file"] or "[]")
+            await self._delete_files(names)
+            count += len(names)
+            await self._set_job(row["id"], input_file="[]")
+        return count
 
     # --- result handling -----------------------------------------------------------------------
 

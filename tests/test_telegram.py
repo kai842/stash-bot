@@ -217,6 +217,7 @@ async def test_runtime_post_init_wires_everything(
             "done",
             "cat",
             "analyze",
+            "review",
             "usage",
         ]
         assert (tmp_path / "data" / "vault" / "vault.db").is_file()

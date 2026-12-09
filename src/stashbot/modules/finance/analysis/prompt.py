@@ -46,7 +46,7 @@ def context_text(
         "typ_vom_nutzer_festgelegt": receipt.type if receipt.type_set_by_user else None,
         "kategorie_vom_nutzer": user_category.name if user_category else None,
         "betrag_vom_nutzer": (
-            f"{receipt.amount_cents / 100:.2f}"
+            f"{receipt.amount_cents // 100}.{receipt.amount_cents % 100:02d}"
             if receipt.amount_set_by_user and receipt.amount_cents is not None
             else None
         ),
