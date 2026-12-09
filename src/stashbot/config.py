@@ -145,18 +145,39 @@ class ModelPrice(BaseModel):
     batch_discount: float = Field(default=0.5, ge=0, le=1)
 
 
+def _default_prices() -> dict[str, ModelPrice]:
+    """Known list prices (ai.google.dev, checked 2026-12-09).
+
+    gemini-3.8-flash uses the price valid from 2027-01-01 (until then it costs half), so the
+    estimate errs on the high side. Entries in ``[ai.prices]`` override or extend these.
+    """
+    return {
+        "gemini-3.8-flash": ModelPrice(input_per_mtok_usd=1.50, output_per_mtok_usd=7.50),
+        "gemini-3.5-flash-lite": ModelPrice(input_per_mtok_usd=0.30, output_per_mtok_usd=2.50),
+    }
+
+
 class AISettings(BaseModel):
     api_key: SecretStr | None = None
-    # Fixed in milestone M4 after checking the current Gemini docs (E7).
-    model: str | None = None
+    # Stable Flash model with Batch API support (checked 2026-12-09, see PLAN.md §7).
+    model: str | None = "gemini-3.8-flash"
+    # Optional thinking level (minimal/low/medium/high); None = the model's default.
+    thinking_level: Literal["minimal", "low", "medium", "high"] | None = None
     fallback_sync: bool = True
     batch_max_wait_hours: int = Field(default=12, ge=1, le=47)
     poll_interval_seconds: int = Field(default=300, ge=30)
     max_parallel_sync: int = Field(default=4, ge=1, le=16)
     timeout_seconds: float = Field(default=120, gt=0)
-    prices: dict[str, ModelPrice] = Field(default_factory=dict)
+    prices: dict[str, ModelPrice] = Field(default_factory=_default_prices)
 
-    _normalize = field_validator("api_key", "model", mode="before")(_empty_to_none)
+    _normalize = field_validator("api_key", "model", "thinking_level", mode="before")(
+        _empty_to_none
+    )
+
+    @field_validator("prices", mode="after")
+    @classmethod
+    def _merge_default_prices(cls, value: dict[str, ModelPrice]) -> dict[str, ModelPrice]:
+        return {**_default_prices(), **value}
 
 
 class WebSettings(BaseModel):

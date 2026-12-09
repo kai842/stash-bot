@@ -111,6 +111,7 @@ def _receipt(row: aiosqlite.Row) -> Receipt:
         confidence=row["confidence"],
         confidence_warning=row["confidence_warning"],
         analysis_attempts=row["analysis_attempts"],
+        last_error=row["last_error"],
         review_number=row["review_number"],
         transaction_id=row["transaction_id"],
     )

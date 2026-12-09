@@ -204,3 +204,127 @@ def make_context(db: Database, clock: Clock, settings: Settings | None = None) -
         deletions=DeletionScheduler(db, clock),
     )
     return Harness(ctx, messenger)
+
+
+# --- LLM -----------------------------------------------------------------------------------------
+
+import json as _json  # noqa: E402
+from collections.abc import Callable  # noqa: E402
+
+from stashbot.modules.finance.analysis.client import (  # noqa: E402
+    BatchInfo,
+    BatchResult,
+    BatchState,
+    LLMRequest,
+    LLMResponse,
+    UploadedFile,
+    Usage,
+)
+
+
+def extraction(**overrides: Any) -> str:
+    data: dict[str, Any] = {
+        "document_kind": "receipt",
+        "amount": "14.50",
+        "currency": "EUR",
+        "transaction_date": "2026-12-08",
+        "merchant_or_party": "dm-drogerie markt",
+        "short_title": "Drogerieeinkauf",
+        "suggested_type": "expense",
+        "suggested_category": "Drogerie",
+        "ai_notes": "Bon-Nr. 4711, Rückgabe 14 Tage",
+        "confidence": 0.93,
+        "confidence_warning": None,
+    }
+    data.update(overrides)
+    return _json.dumps(data)
+
+
+@dataclass
+class FakeBatch:
+    name: str
+    display_name: str
+    requests: list[LLMRequest]
+    state: BatchState = "pending"
+    error: str | None = None
+    results: list[BatchResult] | None = None
+
+
+class FakeLLMClient:
+    def __init__(self) -> None:
+        self.uploads: list[tuple[str, bytes, str]] = []
+        self.deleted_files: list[str] = []
+        self.batches: dict[str, FakeBatch] = {}
+        self.cancelled: list[str] = []
+        self.generated: list[LLMRequest] = []
+        self.calls = 0
+        self.fail_create: Exception | None = None
+        self.respond: Callable[[LLMRequest], LLMResponse] = lambda r: LLMResponse(
+            extraction(), Usage(1000, 200, 50)
+        )
+
+    async def upload_file(self, data: bytes, mime: str, display_name: str) -> UploadedFile:
+        self.calls += 1
+        name = f"files/f{len(self.uploads) + 1}"
+        self.uploads.append((name, data, mime))
+        return UploadedFile(name, f"https://files/{name}", mime)
+
+    async def delete_file(self, name: str) -> None:
+        self.calls += 1
+        self.deleted_files.append(name)
+
+    async def create_batch(
+        self, model: str, requests: Sequence[LLMRequest], display_name: str
+    ) -> BatchInfo:
+        self.calls += 1
+        if self.fail_create is not None:
+            raise self.fail_create
+        name = f"batches/b{len(self.batches) + 1}"
+        self.batches[name] = FakeBatch(name, display_name, list(requests))
+        return BatchInfo(name, display_name, "pending")
+
+    async def get_batch(self, name: str) -> BatchInfo:
+        self.calls += 1
+        b = self.batches[name]
+        return BatchInfo(
+            b.name, b.display_name, b.state, b.error, b.results if b.state == "succeeded" else None
+        )
+
+    async def cancel_batch(self, name: str) -> None:
+        self.calls += 1
+        self.cancelled.append(name)
+        if name in self.batches:
+            self.batches[name].state = "cancelled"
+
+    async def list_batches(self) -> list[BatchInfo]:
+        self.calls += 1
+        return [BatchInfo(b.name, b.display_name, b.state) for b in self.batches.values()]
+
+    async def generate(self, model: str, request: LLMRequest) -> LLMResponse:
+        self.calls += 1
+        self.generated.append(request)
+        return self.respond(request)
+
+    def finish(
+        self,
+        name: str,
+        texts: dict[str, str | None] | None = None,
+        *,
+        with_keys: bool = True,
+        default: str | None = None,
+    ) -> None:
+        """Complete a batch; ``texts`` maps request key → answer (None = error)."""
+        b = self.batches[name]
+        results = []
+        for request in b.requests:
+            text = (texts or {}).get(request.key, default if default is not None else extraction())
+            results.append(
+                BatchResult(
+                    request.key if with_keys else None,
+                    text,
+                    None if text is not None else "500: internal",
+                    Usage(1000, 200, 50),
+                )
+            )
+        b.state = "succeeded"
+        b.results = results

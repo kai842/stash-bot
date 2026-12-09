@@ -21,7 +21,7 @@ def test_example_config_loads() -> None:
     settings = load_settings(EXAMPLE)
     assert settings.telegram.bot_token is None  # empty string → not set
     assert settings.ai.api_key is None
-    assert settings.ai.model is None
+    assert settings.ai.model == "gemini-3.8-flash"
     assert settings.web.password_hash is None
     assert settings.modules.enabled == ["vault", "finance"]
     assert settings.finance.analysis_time == time(6, 0)
@@ -83,3 +83,20 @@ def test_storage_paths(tmp_path: Path) -> None:
     assert s.vault_key_path == tmp_path / "d" / "vault.key"
     assert s.vault_db_path == tmp_path / "d" / "vault" / "vault.db"
     assert s.vault_blob_dir == tmp_path / "d" / "vault" / "blobs"
+
+
+def test_default_prices_merge_with_config() -> None:
+    from stashbot.config import AISettings
+
+    defaults = AISettings()
+    assert defaults.prices["gemini-3.8-flash"].output_per_mtok_usd == 7.50
+    custom = AISettings.model_validate(
+        {
+            "prices": {
+                "gemini-3.8-flash": {"input_per_mtok_usd": 0.75, "output_per_mtok_usd": 3.75},
+                "other": {"input_per_mtok_usd": 1, "output_per_mtok_usd": 2},
+            }
+        }
+    )
+    assert custom.prices["gemini-3.8-flash"].input_per_mtok_usd == 0.75
+    assert {"gemini-3.5-flash-lite", "other"} <= custom.prices.keys()

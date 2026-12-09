@@ -86,6 +86,7 @@ class Receipt:
     confidence: float | None
     confidence_warning: str | None
     analysis_attempts: int
+    last_error: str | None
     review_number: int | None
     transaction_id: int | None
 

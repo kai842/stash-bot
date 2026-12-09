@@ -19,7 +19,7 @@ restliche Plan geht von dieser Option aus.
 | E4 | **Telegram-Alben (Media Groups)** | **Jedes Foto wird ein eigener Beleg.** `media_group_id` wird gespeichert, sodass „zusammenführen“ später möglich ist. | Ein Album wird ein Beleg mit mehreren Seiten. |
 | E5 | **Nutzerkreis** | **Ein Besitzer.** `allowed_chat_ids` darf mehrere Chats enthalten (z. B. Handy und Desktop), Finanzen und Vault gehören aber derselben Person. | Mehrere Personen mit getrennten Vaults oder Haushaltsbuch. Das bräuchte `owner_id` überall und pro Person einen eigenen Vault-Schlüssel. |
 | E6 | **Fremdwährungen** | Die KI liefert Originalbetrag und -währung. Steht kein EUR-Betrag auf dem Beleg, markiert die Review-Karte „EUR-Betrag fehlt“ und der User trägt ihn ein. Es gibt **keine automatische Umrechnung in v1.** | Vorschlag auf Basis der EZB-Referenzkurse (kostenlos, ohne Key). Lässt sich als späterer Meilenstein ergänzen. |
-| E7 | **Gemini-Modell** | Konfigurierbar (`[ai] model`). Das Standardmodell (aktuelles Flash-Modell mit Batch-Support) und die Preistabelle lege ich in M4 erst nach einem Abgleich mit der aktuellen Doku fest. | – |
+| E7 | **Gemini-Modell** | Konfigurierbar (`[ai] model`). Standard seit M4 (Doku-Abgleich 2026-12-09): `gemini-3.8-flash` (stabil, Batch-fähig); günstigere Alternative `gemini-3.5-flash-lite`. `gemini-2.5-flash` wurde am 2026-12-01 abgeschaltet. | – |
 
 ---
 
@@ -125,7 +125,7 @@ data/
 ├── finance/
 │   ├── inbox/<receipt_id>-<rand>.<ext>
 │   └── archive/YYYY/MM/<tx_id>-<slug>.<ext>
-└── tmp/                   # Staging für Gemini-JSONL, wird nach jedem Lauf geleert
+└── tmp/                   # Temporäre Dateien, wird regelmäßig geleert
 ```
 
 Vault und Finance nutzen **getrennte SQLite-Dateien**. Finance-Code und Finance-Web-Routen öffnen
@@ -586,10 +586,20 @@ Nutzer `stashbot` (`sudo -u stashbot /opt/stashbot/.venv/bin/stashbot vault …`
 
 ## 7. Gemini-Batch-Analyse
 
-**SDK:** `google-genai` hinter `LLMClient`, einem Protokoll mit `upload_file`, `create_batch`,
-`get_batch`, `download_file`, `delete_file`, `cancel_batch`, `list_batches`, `generate`
-(synchron). Tests nutzen `FakeLLMClient`. Die genauen Feldnamen (JSONL-Format, `responseJsonSchema`
-und `usageMetadata` in Ergebnissen) prüfe ich zu Beginn von M4 gegen die aktuelle SDK-Version.
+**SDK:** `google-genai` hinter `LLMClient`, einem Protokoll mit `upload_file`, `delete_file`,
+`create_batch`, `get_batch`, `cancel_batch`, `list_batches`, `generate` (synchron). Tests nutzen
+`FakeLLMClient`; ein Teil der Unit-Tests läuft gegen die echten SDK-Typen (ohne Netz).
+
+**Modell und Preise (Stand 2026-12-09, Google-Doku):**
+
+| Modell | Standard (in/out je 1 Mio. Tokens) | Batch (−50 %) |
+|---|---|---|
+| `gemini-3.8-flash` (Standard) | $0,75 / $3,75 bis 31.12.2026, ab 01.01.2027 $1,50 / $7,50 | $0,375 / $1,875 bzw. $0,75 / $3,75 |
+| `gemini-3.5-flash-lite` | $0,30 / $2,50 | $0,15 / $1,25 |
+
+Beide Preise sind als Default eingebaut (für 3.8-flash bereits der Preis ab 2027, die Schätzung
+liegt also eher zu hoch). `[ai.prices]` in der `config.toml` überschreibt oder ergänzt sie.
+Thinking-Tokens werden als Output abgerechnet. `[ai] thinking_level` ist optional.
 
 **Datenschutz:** Ein Projekt mit Abrechnung (Paid Tier) ist Voraussetzung, nur dort gilt „keine
 Trainingsnutzung“. Daten aus dem Vault erreichen diesen Code nie, denn der `LLMClient` gehört
@@ -601,26 +611,33 @@ ausschließlich dem Finance-Modul.
 3. Pro Beleg vorverarbeiten. Bilder: EXIF-Rotation, längste Kante 2048 px, JPEG mit Qualität 85.
    PDFs: unverändert bis 20 MB oder 30 Seiten, sonst `analysis_failed` mit Begründung. Danach die
    Datei über die Files API hochladen. Text-Belege brauchen keinen Upload.
-4. JSONL bauen, eine Zeile pro Beleg:
-   `{"key": "r42a1", "request": {systemInstruction, contents: [file_data|text, Kontext],
-   generationConfig: {responseMimeType: "application/json", responseJsonSchema: …,
-   temperature: 0}}}`. Der Kontext pro Beleg enthält die Vorwahl des Users (Typ, Kategorie), die
-   Caption, das Eingangsdatum und die Kategorienliste.
-5. JSONL hochladen → `batches.create(model, src=file, display_name)`. Erst danach in **einer**
-   DB-Transaktion: Job `submitted` und `remote_name` setzen, Belege auf `batch_submitted` mit
-   `batch_job_id` und `batch_key`, `analysis_attempts += 1`.
-6. **Absturz zwischen 5a und 5b:** Beim Start sucht `reconcile()` per `list_batches` nach Jobs
-   mit dem Präfix `stashbot-`, die lokal noch `preparing` sind, und übernimmt sie oder bricht sie
-   ab.
+4. Pro Beleg ein **Inline-Request** (`InlinedRequest`, kein JSONL): `contents` = Datei-Referenz
+   (`file_data`) + Kontext-Text, `config` = System-Instruction, `response_mime_type =
+   "application/json"`, `response_json_schema`, `temperature = 0`, und `metadata = {"key":
+   "r42a1"}`. Der Kontext enthält die Vorwahl des Users (Typ, Kategorie), die Caption, das
+   Eingangsdatum und die Kategorienliste. Die Größe bleibt klein (< 20 MB Inline-Limit), weil die
+   Bilder per Files API referenziert werden. Die Reihenfolge der Keys landet zusätzlich in
+   `ai_batch_jobs.request_keys`.
+5. `batches.create(model, src=[…], display_name)` – **ohne** Retry, weil das Anlegen nicht
+   idempotent ist. Schlägt es fehl: Uploads löschen, Job `failed`, Belege bleiben `pending`.
+   Erst nach Erfolg in **einer** DB-Transaktion: Job `submitted` und `remote_name` setzen, Belege
+   auf `batch_submitted` mit `batch_job_id` und `batch_key`, `analysis_attempts += 1` (nur
+   Belege, die noch `pending` sind – zwischendurch verworfene bleiben verworfen).
+6. **Absturz zwischen 5 und dem Commit:** Beim nächsten Poll sucht der Abgleich lokale Jobs, die
+   länger als 30 min `preparing` sind, bricht passende Remote-Batches (`display_name
+   stashbot-<id>`) ab, löscht die Uploads und setzt den Job auf `cancelled`. Die Belege sind
+   noch `pending` und gehen in den nächsten Lauf.
 
 **Polling** (`run_repeating`, alle 5 min, `first=60`, nur solange Jobs offen sind):
-- `JOB_STATE_SUCCEEDED`: Ergebnis-JSONL herunterladen. Jede Zeile über `key` zuordnen, nicht über
-  die Reihenfolge. Ein Treffer gilt nur, wenn der Beleg noch `batch_submitted` mit **demselben**
-  `batch_job_id` ist (veraltete oder doppelte Ergebnisse werden ignoriert). Die Antwort wird mit
+- `JOB_STATE_SUCCEEDED`: Inline-Antworten lesen. Zuordnung über den in `metadata` zurückgegebenen
+  `key`; fehlt er, über die Reihenfolge laut `request_keys` (die API liefert in Eingabe-Reihenfolge).
+  Ein Treffer gilt nur, wenn der Beleg noch `batch_submitted` mit **demselben** `batch_job_id`
+  und `batch_key` ist (veraltete, doppelte oder fremde Ergebnisse werden ignoriert). Die Antwort wird mit
   `ExtractionResult.model_validate_json` geprüft. Bei Erfolg: `awaiting_review` und `ai_usage`
   schreiben. Bei einem Fehler in der Zeile oder ungültigem JSON: zurück auf `pending`, oder
   `analysis_failed`, wenn `attempts ≥ max_attempts` (Standard 3). Danach die Remote-Dateien
-  löschen, Job auf `ingested`. Ist es nach 09:00, wird Review ausgelöst.
+  löschen, Job auf `ingested`. Ist es nach 09:00, wird Review ausgelöst (ab M5). Ungültige
+  Antworten gehen bei `fallback_sync = true` sofort in die Einzelanalyse.
 - `FAILED`, `CANCELLED` oder `EXPIRED`: Alle betroffenen Belege gehen zurück auf `pending`, oder
   auf `analysis_failed`, wenn das Maximum erreicht ist. Ist `fallback_sync = true` (Standard),
   läuft für sie sofort eine **synchrone Einzelanalyse** zum Standardpreis. Telegram-Hinweis an den
@@ -628,8 +645,9 @@ ausschließlich dem Finance-Modul.
 - **Maximale Wartezeit:** Ist ein Job nach `batch_max_wait_hours` (Standard 12) noch offen, folgen
   `cancel` und der synchrone Fallback.
 - Transiente Fehler (429, 5xx, Netzwerk): Exponentieller Backoff mit Jitter (1 s → 60 s, 5
-  Versuche) pro API-Aufruf. Der Job bleibt bestehen und wird im nächsten Poll erneut versucht.
-  Erst nach 24 h ohne Erfolg geht der Job in `failed`.
+  Versuche) pro API-Aufruf (nicht für `create_batch`). Der Job bleibt bestehen und wird im
+  nächsten Poll erneut versucht. Ist die API dauerhaft nicht erreichbar, greift die maximale
+  Wartezeit (Abbruch + Fallback).
 - **Nachholen:** Hat der Server um 06:00 nicht gelaufen (laut `job_runs`), wird der Lauf beim
   Start nachgeholt. Dasselbe gilt für den Review um 09:00.
 
@@ -661,8 +679,8 @@ Wahl.
 **Prompt-Injection:** Text auf einem Beleg kann das Modell nicht dazu bringen, etwas auszuführen.
 Die Ausgabe ist durch das Schema eingeschränkt, und jedes Ergebnis geht erst ins Review.
 
-**Kosten:** Die Preistabelle steht in `config.toml`
-(`[ai.prices."<model>"] input_per_mtok`, `output_per_mtok`, `batch_discount = 0.5`). Pro Antwort
+**Kosten:** Eingebaute Preistabelle (siehe oben), überschreibbar in `config.toml`
+(`[ai.prices."<model>"] input_per_mtok_usd`, `output_per_mtok_usd`, `batch_discount = 0.5`). Pro Antwort
 wird `usage_metadata` erfasst. `/usage` zeigt Werte für heute, den Monat und insgesamt, aufgeteilt
 nach Zweck. Die Web-App zeigt dieselben Zahlen mit Diagramm.
 
@@ -737,12 +755,13 @@ max_analysis_attempts = 3
 
 [ai]
 api_key = ""                   # SecretStr
-model = "<in M4 festlegen>"
+model = "gemini-3.8-flash"
+thinking_level = ""            # leer = Modell-Standard
 fallback_sync = true
 batch_max_wait_hours = 12
-[ai.prices."<model>"]
-input_per_mtok_usd = 0.0
-output_per_mtok_usd = 0.0
+[ai.prices."gemini-3.8-flash"]  # optional, eingebaut
+input_per_mtok_usd = 1.50
+output_per_mtok_usd = 7.50
 batch_discount = 0.5
 
 [web]
@@ -792,7 +811,7 @@ aus `STASHBOT_CONFIG`. Beim Start registriert sich jedes `SecretStr` beim Log-Fi
 
 - `pytest` + `pytest-asyncio` (`asyncio_mode=auto`) + `respx`. **Alle Tests laufen offline.**
 - Fakes: `FakeBot` (zeichnet `send`, `edit` und `delete` auf und liefert Datei-Bytes),
-  `FakeLLMClient` (programmierbare Batch-Zustände und Ergebnis-JSONL), `FrozenClock`, temporäres
+  `FakeLLMClient` (programmierbare Batch-Zustände und Ergebnisse), `FrozenClock`, temporäres
   `data_dir`, In-Memory-DB oder DB unter `tmp_path`.
 - Schwerpunkte:
   - Router-Prioritäten, Album-Collector (Caption auf dem 2. Element), Persistenz des Chat-Modus
@@ -832,7 +851,7 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
   `init|passwd|recover|list|export|delete|verify`.
 - [x] **M3 – Finance-Eingang:** Schema und Seed, Kategorien, Inbox-Ablage, Duplikatwarnung,
   Eingangskarte mit allen Buttons (inklusive `💶 Betrag`), neue Kategorie per ForceReply, `/cat`-Liste.
-- [ ] **M4 – KI-Analyse:** Abgleich mit der Doku (Modell, Preise, JSONL-Format), `LLMClient` und
+- [x] **M4 – KI-Analyse:** Abgleich mit der Doku (Modell, Preise, Batch-Format), `LLMClient` und
   `GeminiClient`, Vorverarbeitung, Prompt und Schema, Batch-Submit, -Poll, -Reconcile und
   -Ingest, Fallback, `/analyze`, `/analyze now`, `ai_usage`, `/usage`.
 - [ ] **M5 – Review & Abschluss:** Review-Runden um 09:00 bzw. nach dem Batch, Karten und

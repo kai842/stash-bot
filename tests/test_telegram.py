@@ -210,7 +210,15 @@ async def test_runtime_post_init_wires_everything(
         job_names = {job.name for job in app.job_queue.jobs()}
         assert {"core.sweep_deletions", "core.expire_states", "core.prune"} <= job_names
         assert app.handlers[-1]  # access gate runs before all other handlers
-        assert [c.command for c in calls[0]] == ["help", "cancel", "private", "done", "cat"]
+        assert [c.command for c in calls[0]] == [
+            "help",
+            "cancel",
+            "private",
+            "done",
+            "cat",
+            "analyze",
+            "usage",
+        ]
         assert (tmp_path / "data" / "vault" / "vault.db").is_file()
     finally:
         await runtime.post_shutdown(app)

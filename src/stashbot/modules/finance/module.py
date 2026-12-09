@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import html
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from typing import Any, ClassVar
 
@@ -22,10 +22,18 @@ from stashbot.core.module import (
     CallbackEvent,
     CommandEvent,
     CommandSpec,
+    JobSpec,
     ModuleContext,
 )
 from stashbot.core.money import AmountError, find_amount_in_text, format_cents, parse_amount
 from stashbot.modules.finance import cards
+from stashbot.modules.finance.analysis.client import GeminiClient, LLMClient, LLMUnavailableError
+from stashbot.modules.finance.analysis.service import (
+    AnalysisError,
+    AnalysisReport,
+    AnalysisService,
+)
+from stashbot.modules.finance.analysis.usage import UsageRecorder, combine
 from stashbot.modules.finance.files import FinanceFiles, sha256_hex
 from stashbot.modules.finance.models import AppliesTo, Receipt
 from stashbot.modules.finance.repo import CategoryNameError, FinanceRepo
@@ -47,6 +55,12 @@ BAD_AMOUNT = (
     "Das verstehe ich nicht als Betrag ({reason}). "
     "Bitte z. B. <code>14,50</code> – /cancel bricht ab."
 )
+ANALYSIS_FAILED = "⚠️ Gemini-Batch konnte nicht angelegt werden – Details im Server-Log."
+PURPOSE_LABELS = {
+    "extract_batch": "Belege (Batch)",
+    "extract_sync": "Belege (sofort)",
+    "correction": "Korrekturen",
+}
 NOT_EDITABLE = "Dieser Beleg ist schon in Analyse oder erledigt – Änderungen im Review."
 
 
@@ -55,10 +69,12 @@ class FinanceModule(BaseModule):
     is_fallback: ClassVar[bool] = True
     callback_prefixes: ClassVar[frozenset[str]] = frozenset({cards.PREFIX})
 
-    def __init__(self) -> None:
+    def __init__(self, client_factory: Callable[[], LLMClient] | None = None) -> None:
         super().__init__()
         self._repo: FinanceRepo | None = None
         self._files: FinanceFiles | None = None
+        self._analysis: AnalysisService | None = None
+        self._client_factory = client_factory  # tests inject a fake LLM client
 
     def migrations(self) -> Sequence[Migration]:
         return FINANCE_MIGRATIONS
@@ -68,6 +84,29 @@ class FinanceModule(BaseModule):
         self._repo = FinanceRepo(ctx.db, ctx.clock)
         self._files = FinanceFiles(ctx.settings.storage.finance_dir)
         self._files.ensure()
+        self._analysis = AnalysisService(
+            repo=self._repo,
+            files=self._files,
+            settings=ctx.settings,
+            clock=ctx.clock,
+            usage=UsageRecorder(ctx.db, ctx.clock, ctx.settings.ai.prices),
+            client_factory=self._client_factory or self._gemini_client,
+        )
+
+    def _gemini_client(self) -> LLMClient:
+        ai = self.ctx.settings.ai
+        assert ai.api_key is not None
+        return GeminiClient(
+            ai.api_key.get_secret_value(),
+            timeout_seconds=ai.timeout_seconds,
+            thinking_level=ai.thinking_level,
+        )
+
+    @property
+    def analysis(self) -> AnalysisService:
+        if self._analysis is None:
+            raise RuntimeError("Finance-Modul nicht initialisiert")
+        return self._analysis
 
     @property
     def repo(self) -> FinanceRepo:
@@ -361,7 +400,146 @@ class FinanceModule(BaseModule):
     # --- commands ------------------------------------------------------------------------------
 
     def commands(self) -> Sequence[CommandSpec]:
-        return [CommandSpec("cat", "Kategorien anzeigen", self._cmd_categories)]
+        return [
+            CommandSpec("cat", "Kategorien anzeigen", self._cmd_categories),
+            CommandSpec(
+                "analyze", "Offene Belege analysieren (/analyze now = sofort)", self._cmd_analyze
+            ),
+            CommandSpec("usage", "KI-Verbrauch und Kosten", self._cmd_usage),
+        ]
+
+    # --- analysis (M4) -------------------------------------------------------------------------
+
+    def jobs(self) -> Sequence[JobSpec]:
+        settings = self.ctx.settings
+        return [
+            JobSpec(
+                "finance.analysis",
+                self._job_analysis,
+                daily_at=settings.finance.analysis_time,
+                catch_up=True,
+            ),
+            JobSpec(
+                "finance.poll",
+                self._job_poll,
+                every=timedelta(seconds=settings.ai.poll_interval_seconds),
+                first_delay=timedelta(seconds=60),
+            ),
+        ]
+
+    async def _job_analysis(self) -> None:
+        try:
+            result = await self.analysis.submit_batch()
+        except LLMUnavailableError as exc:
+            if await self.repo.receipts_by_status("pending"):
+                log.warning("Analyse übersprungen: %s", exc)
+                await self._notify(f"⚠️ Belege konnten nicht analysiert werden: {exc}.")
+            return
+        except AnalysisError:
+            await self._notify(ANALYSIS_FAILED)
+            return
+        if result.failed:
+            await self._after_analysis(AnalysisReport(failed=result.failed))
+        if result.submitted:
+            await self._refresh_cards(await self._submitted_ids(result.job_id))
+
+    async def _job_poll(self) -> None:
+        for report in await self.analysis.poll():
+            await self._after_analysis(report)
+
+    async def _submitted_ids(self, job_id: int | None) -> list[int]:
+        if job_id is None:
+            return []
+        rows = await self.ctx.db.fetch_all(
+            "SELECT id FROM receipts WHERE batch_job_id = ? ORDER BY id", (job_id,)
+        )
+        return [r["id"] for r in rows]
+
+    async def _refresh_cards(self, receipt_ids: Sequence[int]) -> None:
+        for receipt_id in receipt_ids:
+            for chat_id, message_id in await self.ctx.bot_messages.messages_for(
+                self.name, "intake_card", receipt_id
+            ):
+                try:
+                    await self._refresh(receipt_id, chat_id, message_id)
+                except Exception:
+                    log.info("Karte von Beleg %d nicht aktualisierbar", receipt_id)
+
+    async def _after_analysis(self, report: AnalysisReport) -> None:
+        """Update intake cards and tell the user; the review itself follows in M5."""
+        await self._refresh_cards(report.touched + report.retrying)
+        if not report.touched:
+            return
+        parts = []
+        if report.analysed:
+            parts.append(f"✅ {len(report.analysed)} Beleg(e) analysiert")
+        if report.failed:
+            parts.append(f"⚠️ {len(report.failed)} nicht lesbar (manuell ausfüllen)")
+        await self._notify("🤖 " + ", ".join(parts) + ".")
+
+    async def _notify(self, text: str) -> None:
+        for chat_id in self.ctx.settings.telegram.allowed_chat_ids[:1]:
+            await self.ctx.messenger.send_text(chat_id, text, silent=True)
+
+    async def _cmd_analyze(self, event: CommandEvent) -> None:
+        messenger = self.ctx.messenger
+        pending = await self.repo.receipts_by_status("pending")
+        if not pending:
+            await messenger.send_text(event.chat_id, "Keine offenen Belege zum Analysieren.")
+            return
+        try:
+            if event.args.strip().lower() == "now":
+                await messenger.send_text(
+                    event.chat_id, f"🤖 Analysiere {len(pending)} Beleg(e) sofort …", silent=True
+                )
+                report = await self.analysis.analyze_sync()
+                await self._refresh_cards(report.touched + report.retrying)
+                await messenger.send_text(event.chat_id, sync_summary(report))
+                return
+            result = await self.analysis.submit_batch()
+        except LLMUnavailableError as exc:
+            await messenger.send_text(event.chat_id, f"⚠️ Gemini ist nicht eingerichtet: {exc}.")
+            return
+        except AnalysisError:
+            await messenger.send_text(event.chat_id, ANALYSIS_FAILED)
+            return
+        await self._refresh_cards(await self._submitted_ids(result.job_id) + result.failed)
+        text = (
+            f"🤖 Batch mit {result.submitted} Beleg(en) gestartet (50 % günstiger, dauert "
+            "Minuten bis Stunden). Ich melde mich, wenn er fertig ist."
+            if result.submitted
+            else "Kein Beleg konnte an Gemini geschickt werden."
+        )
+        if result.failed:
+            text += f"\n⚠️ {len(result.failed)} Datei(en) nicht lesbar – kommen ins Review."
+        await messenger.send_text(event.chat_id, text)
+
+    async def _cmd_usage(self, event: CommandEvent) -> None:
+        summary = await self.analysis_usage_summary()
+        await self.ctx.messenger.send_text(event.chat_id, summary)
+
+    async def analysis_usage_summary(self) -> str:
+        usage = UsageRecorder(self.ctx.db, self.ctx.clock, self.ctx.settings.ai.prices)
+        summary = await usage.summary(self.ctx.settings.storage.tz)
+        lines = ["<b>KI-Verbrauch</b> (Schätzung, USD)"]
+        for label, totals in (
+            ("Heute", summary.today),
+            ("Monat", summary.month),
+            ("Gesamt", summary.total),
+        ):
+            t = combine(totals)
+            lines.append(
+                f"{label}: {t.calls} Aufrufe · {t.input_tokens:,} in / "
+                f"{t.output_tokens + t.thinking_tokens:,} out · ${t.cost_usd:.4f}".replace(",", ".")
+            )
+        for purpose, t in sorted(summary.total.items()):
+            lines.append(
+                f"  {PURPOSE_LABELS.get(purpose, purpose)}: {t.calls} × · ${t.cost_usd:.4f}"
+            )
+        model = self.ctx.settings.ai.model or "–"
+        if model not in self.ctx.settings.ai.prices:
+            lines.append(f"⚠️ Kein Preis für {html.escape(model)} in [ai.prices] – Kosten = 0.")
+        return "\n".join(lines)
 
     async def _cmd_categories(self, event: CommandEvent) -> None:
         lines = ["<b>Kategorien</b> (📌 = Beleg wird behalten)"]
@@ -372,3 +550,12 @@ class FinanceModule(BaseModule):
                 lines.append(f"• {html.escape(category.label)}{keep}")
         lines.append("\nNeue Kategorien legst du über ➕ auf einer Belegkarte an.")
         await self.ctx.messenger.send_text(event.chat_id, "\n".join(lines))
+
+
+def sync_summary(report: AnalysisReport) -> str:
+    parts = [f"✅ {len(report.analysed)} analysiert"]
+    if report.retrying:
+        parts.append(f"🔁 {len(report.retrying)} erneut beim nächsten Lauf")
+    if report.failed:
+        parts.append(f"⚠️ {len(report.failed)} nicht lesbar")
+    return "🤖 " + ", ".join(parts) + ". Das Review kommt um 09:00 (bzw. per /review)."

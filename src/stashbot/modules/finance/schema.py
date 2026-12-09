@@ -243,4 +243,10 @@ CREATE INDEX ix_ai_usage_at ON ai_usage(at);
 FINANCE_MIGRATIONS: tuple[Migration, ...] = (
     Migration("finance", 1, "finance schema", FINANCE_V1),
     Migration("finance", 2, "seed categories and default account", _seed_sql()),
+    Migration(
+        "finance",
+        3,
+        "batch request order for result matching",
+        "ALTER TABLE ai_batch_jobs ADD COLUMN request_keys TEXT;",
+    ),
 )

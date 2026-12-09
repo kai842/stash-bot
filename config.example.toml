@@ -49,8 +49,12 @@ max_analysis_attempts = 3
 [ai]
 # Gemini-API-Key eines Projekts MIT Abrechnung (Paid Tier: keine Trainingsnutzung).
 api_key = ""
-# Modell mit Batch-Support. Wird in Meilenstein M4 nach Prüfung der aktuellen Doku festgelegt.
-model = ""
+# Stabiles Flash-Modell mit Batch-Support (Stand 2026-12-09). Alternative, günstiger und ohne
+# angekündigte Preiserhöhung: "gemini-3.5-flash-lite".
+model = "gemini-3.8-flash"
+# Optional: "minimal", "low", "medium" oder "high" (leer = Standard des Modells). Weniger
+# Denken spart Output-Tokens; vor dem Ändern einmal mit /analyze now testen.
+thinking_level = ""
 # Scheitert oder verfällt ein Batch, werden die Belege einzeln (synchron, Standardpreis)
 # analysiert.
 fallback_sync = true
@@ -61,10 +65,19 @@ max_parallel_sync = 4
 timeout_seconds = 120
 
 # Preise in USD je 1 Mio. Tokens (nur für die Kostenschätzung in /usage und der Web-App).
-# [ai.prices."<modellname>"]
-# input_per_mtok_usd = 0.0
-# output_per_mtok_usd = 0.0
-# batch_discount = 0.5
+# Die beiden Modelle unten sind schon eingebaut; Einträge hier überschreiben oder ergänzen sie.
+# Standardpreis; Batch = Standardpreis × batch_discount. Werte: Google-Preisseite, Stand
+# 2026-12-09 – für gemini-3.8-flash gilt ab 01.01.2027 der doppelte Preis (hier bereits
+# eingetragen; bis Ende 2026 sind die echten Kosten halb so hoch).
+[ai.prices."gemini-3.8-flash"]
+input_per_mtok_usd = 1.50
+output_per_mtok_usd = 7.50
+batch_discount = 0.5
+
+[ai.prices."gemini-3.5-flash-lite"]
+input_per_mtok_usd = 0.30
+output_per_mtok_usd = 2.50
+batch_discount = 0.5
 
 [web]
 # Hinter `tailscale serve` an 127.0.0.1 binden (siehe README).
