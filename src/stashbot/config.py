@@ -1,0 +1,247 @@
+"""Central configuration loaded from ``config.toml`` via pydantic-settings.
+
+Resolution order (highest priority first):
+
+1. Environment variables ``STASHBOT_<SECTION>__<KEY>`` (e.g. ``STASHBOT_AI__API_KEY``)
+2. The TOML file given to :func:`load_settings`, else ``$STASHBOT_CONFIG``, else ``config.toml``
+
+All secrets are :class:`pydantic.SecretStr` and never appear in ``repr``/logs.
+"""
+
+from __future__ import annotations
+
+import os
+from contextvars import ContextVar
+from datetime import time
+from pathlib import Path
+from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    TomlConfigSettingsSource,
+)
+
+CONFIG_ENV_VAR = "STASHBOT_CONFIG"
+DEFAULT_CONFIG_PATH = Path("config.toml")
+
+_active_config_path: ContextVar[Path | None] = ContextVar("_active_config_path", default=None)
+
+ModuleName = Literal["vault", "finance"]
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+
+
+def _empty_to_none(value: Any) -> Any:
+    """Treat empty strings (as written in the example config) as "not set"."""
+    if isinstance(value, str) and not value.strip():
+        return None
+    if isinstance(value, SecretStr) and not value.get_secret_value().strip():
+        return None
+    return value
+
+
+class TelegramSettings(BaseModel):
+    # Optional here so that `stashbot vault …` and `stashbot web` work without it; the bot
+    # command refuses to start without a token.
+    bot_token: SecretStr | None = None
+    # Whitelist: every handler checks the chat against this list first (single owner, E5).
+    allowed_chat_ids: list[int] = Field(default_factory=list)
+
+    _normalize = field_validator("bot_token", mode="before")(_empty_to_none)
+
+
+def _default_modules() -> list[ModuleName]:
+    return ["vault", "finance"]
+
+
+class ModulesSettings(BaseModel):
+    enabled: list[ModuleName] = Field(default_factory=_default_modules)
+
+    @field_validator("enabled")
+    @classmethod
+    def _unique(cls, value: list[ModuleName]) -> list[ModuleName]:
+        return list(dict.fromkeys(value))
+
+
+class StorageSettings(BaseModel):
+    data_dir: Path = Path("data")
+    timezone: str = "Europe/Berlin"
+
+    @field_validator("timezone")
+    @classmethod
+    def _valid_tz(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unbekannte Zeitzone: {value}") from exc
+        return value
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+    @property
+    def core_db_path(self) -> Path:
+        return self.data_dir / "stashbot.db"
+
+    @property
+    def vault_dir(self) -> Path:
+        return self.data_dir / "vault"
+
+    @property
+    def vault_db_path(self) -> Path:
+        return self.vault_dir / "vault.db"
+
+    @property
+    def vault_blob_dir(self) -> Path:
+        return self.vault_dir / "blobs"
+
+    @property
+    def vault_key_path(self) -> Path:
+        return self.data_dir / "vault.key"
+
+    @property
+    def finance_dir(self) -> Path:
+        return self.data_dir / "finance"
+
+    @property
+    def tmp_dir(self) -> Path:
+        return self.data_dir / "tmp"
+
+
+class VaultSettings(BaseModel):
+    private_mode_minutes: int = Field(default=10, ge=1, le=240)
+    ack_delete_seconds: int = Field(default=8, ge=1, le=600)
+    error_delete_seconds: int = Field(default=60, ge=5, le=3600)
+    max_file_mb: int = Field(default=20, ge=1, le=20)  # Bot API download limit
+    web_idle_lock_minutes: int = Field(default=5, ge=1, le=120)
+    web_max_unlock_minutes: int = Field(default=30, ge=1, le=720)
+
+
+class FinanceSettings(BaseModel):
+    default_currency: str = "EUR"
+    analysis_time: time = time(6, 0)
+    review_time: time = time(9, 0)
+    maintenance_time: time = time(3, 30)
+    max_analysis_attempts: int = Field(default=3, ge=1, le=10)
+
+    @field_validator("default_currency")
+    @classmethod
+    def _iso(cls, value: str) -> str:
+        value = value.strip().upper()
+        if len(value) != 3 or not value.isalpha():
+            raise ValueError("default_currency muss ein ISO-4217-Code sein, z. B. EUR")
+        return value
+
+
+class ModelPrice(BaseModel):
+    """USD per 1 million tokens (standard price; the batch discount is applied on top)."""
+
+    input_per_mtok_usd: float = Field(ge=0)
+    output_per_mtok_usd: float = Field(ge=0)
+    batch_discount: float = Field(default=0.5, ge=0, le=1)
+
+
+class AISettings(BaseModel):
+    api_key: SecretStr | None = None
+    # Fixed in milestone M4 after checking the current Gemini docs (E7).
+    model: str | None = None
+    fallback_sync: bool = True
+    batch_max_wait_hours: int = Field(default=12, ge=1, le=47)
+    poll_interval_seconds: int = Field(default=300, ge=30)
+    max_parallel_sync: int = Field(default=4, ge=1, le=16)
+    timeout_seconds: float = Field(default=120, gt=0)
+    prices: dict[str, ModelPrice] = Field(default_factory=dict)
+
+    _normalize = field_validator("api_key", "model", mode="before")(_empty_to_none)
+
+
+class WebSettings(BaseModel):
+    bind: str = "127.0.0.1"
+    port: int = Field(default=8470, ge=1, le=65535)
+    username: str = "admin"
+    # Argon2id PHC string from `stashbot hash-password`.
+    password_hash: SecretStr | None = None
+    secure_cookies: bool = True
+    session_idle_days: int = Field(default=7, ge=1, le=90)
+    # Public origin(s) for the CSRF Origin check, e.g. "https://stashbot.tail1234.ts.net".
+    allowed_origins: list[str] = Field(default_factory=list)
+
+    _normalize = field_validator("password_hash", mode="before")(_empty_to_none)
+
+
+class LoggingSettings(BaseModel):
+    level: LogLevel = "INFO"
+
+    @field_validator("level", mode="before")
+    @classmethod
+    def _upper(cls, value: Any) -> Any:
+        return value.upper() if isinstance(value, str) else value
+
+
+class Settings(BaseSettings):
+    """Root settings object. Use :func:`load_settings` to construct it."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="STASHBOT_",
+        env_nested_delimiter="__",
+        extra="ignore",
+    )
+
+    telegram: TelegramSettings = Field(default_factory=TelegramSettings)
+    modules: ModulesSettings = Field(default_factory=ModulesSettings)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
+    vault: VaultSettings = Field(default_factory=VaultSettings)
+    finance: FinanceSettings = Field(default_factory=FinanceSettings)
+    ai: AISettings = Field(default_factory=AISettings)
+    web: WebSettings = Field(default_factory=WebSettings)
+    logging: LoggingSettings = Field(default_factory=LoggingSettings)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        toml_path = _active_config_path.get() or resolve_config_path()
+        return (
+            init_settings,
+            env_settings,
+            TomlConfigSettingsSource(settings_cls, toml_file=toml_path),
+        )
+
+    def secret_values(self) -> list[str]:
+        """All configured secrets, for the log redaction filter."""
+        candidates = (self.telegram.bot_token, self.ai.api_key, self.web.password_hash)
+        return [s.get_secret_value() for s in candidates if s is not None]
+
+
+def resolve_config_path(path: str | Path | None = None) -> Path:
+    """Return the config path: explicit argument > ``$STASHBOT_CONFIG`` > ``config.toml``."""
+    if path is not None:
+        return Path(path)
+    env_value = os.environ.get(CONFIG_ENV_VAR)
+    if env_value:
+        return Path(env_value)
+    return DEFAULT_CONFIG_PATH
+
+
+def load_settings(path: str | Path | None = None) -> Settings:
+    """Load settings from a TOML file (see module docstring for precedence)."""
+    config_path = resolve_config_path(path)
+    if not config_path.is_file():
+        raise FileNotFoundError(
+            f"Konfigurationsdatei nicht gefunden: {config_path}. "
+            "Kopiere config.example.toml nach config.toml oder setze STASHBOT_CONFIG."
+        )
+    token = _active_config_path.set(config_path)
+    try:
+        return Settings()  # values come from the configured sources
+    finally:
+        _active_config_path.reset(token)

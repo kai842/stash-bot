@@ -1,0 +1,54 @@
+# AGENTS.md – StashBot (`stashbot`)
+
+> Verbindliche Regeln für alle Agenten und Mitwirkenden. Architektur und Meilensteine stehen in
+> `PLAN.md`. Dieses Dokument enthält die Regeln, die **niemals** verletzt werden dürfen.
+
+## 1. Projektziel
+
+Privater, selbstgehosteter digitaler Eingang (Telegram, später IMAP) mit modularem
+Intake-Router. Module in v1: `vault` (verschlüsselte Privatablage, keine KI) und `finance`
+(Belege → Gemini-Batch → Review → Transaktionen). Dazu eine Web-App (FastAPI + Jinja2 + HTMX,
+PWA).
+
+## 2. Harte Regeln
+
+| # | Regel |
+|---|-------|
+| 1 | **Vault ist Fail-Closed.** Geroutete Vault-Eingänge gehen nie an ein anderes Modul, auch nicht bei Fehlern. Bei einem Fehler bleibt die Nachricht im Chat und der User bekommt eine Meldung. |
+| 2 | **Keine KI und keine externe API im Vault.** Das Vault-Modul importiert weder `stashbot.modules.finance` noch `google.genai` noch irgendeinen LLM-Client. |
+| 3 | **Kein Klartext des Vaults auf der Platte.** Download nur in den RAM (`bytearray`), Verschlüsselung vor dem ersten Schreibvorgang, Thumbnails im RAM. Die einzige Ausnahme ist `stashbot vault export`, und auch dann nur mit Warnung. |
+| 4 | **Der Bot-Prozess kennt den Private Key des Vaults nicht.** Er verschlüsselt nur mit dem Public Key. Entschlüsseln dürfen ausschließlich die Web-App nach dem Unlock und die CLI. |
+| 5 | **Die User-Nachricht wird erst nach geprüftem Speichern gelöscht.** Reihenfolge: Encrypt → atomar schreiben → Verify → DB-Commit → `delete_message`. |
+| 6 | **Geld nie als Float.** Beträge sind `int`-Cents, geparst über `Decimal`. Die KI liefert Strings. |
+| 7 | **Die KI schlägt nur vor.** Eine Transaktion entsteht ausschließlich durch eine Bestätigung des Users, und niemals ohne Betrag. Freitext-Korrekturen werden als validierter Patch angewendet. |
+| 8 | **Access-Check zuerst.** In jedem Telegram-Handler (Befehl, Nachricht, Callback) wird zuerst `allowed_chat_ids` geprüft. Unbekannte Chats bekommen keine Antwort. |
+| 9 | **Keine Secrets oder Inhalte im Log.** Alle Secrets sind `SecretStr` und beim Log-Filter registriert. Der Vault loggt nur Item-IDs, `ai_usage` speichert nur Zahlen. |
+| 10 | **Jeder Zustand liegt in SQLite.** Chat-Modi, wartende Eingaben, geplante Löschungen und Batch-Jobs überstehen einen Neustart. Callbacks sind idempotent. |
+
+## 3. Telegram-Limits
+
+- `callback_data` darf **höchstens 64 UTF-8-Bytes** lang sein. Format: `<präfix>:<op>:<id>[:<arg>]`
+  (`fi:` Eingangskarte, `fr:` Review). Der Codec prüft die Länge.
+- Text höchstens 4096 Zeichen, Captions höchstens 1024 Zeichen.
+- Bot-API-Downloads höchstens 20 MB. `delete_message` funktioniert nur bis 48 h nach dem Senden.
+- `JobQueue.run_repeating` nie mit `first=0` aufrufen.
+
+## 4. Stack
+
+Python ≥ 3.12, `python-telegram-bot[job-queue]` ≥ 22 (Long-Polling), `pydantic-settings`
+(TOML + `SecretStr`), `aiosqlite` (WAL), `cryptography` ≥ 44 (AES-GCM, X25519, HKDF, Argon2id),
+`argon2-cffi`, `google-genai`, `fastapi` + `uvicorn` + `jinja2`, `pillow`, `httpx`.
+
+## 5. Arbeitsweise
+
+1. Arbeite meilensteinweise nach `PLAN.md` §12.
+2. Nach jedem Meilenstein müssen diese Befehle fehlerfrei laufen:
+   ```bash
+   .venv/bin/pytest -q
+   .venv/bin/ruff check src tests
+   .venv/bin/ruff format --check src tests
+   .venv/bin/mypy src
+   ```
+3. Alle Tests laufen **offline**, ohne echte Telegram- oder Gemini-Keys. Dafür gibt es Fakes
+   für Bot, LLM-Client und Uhr.
+4. Danach committen und die Checkbox in `PLAN.md` abhaken.

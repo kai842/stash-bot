@@ -1,0 +1,84 @@
+# StashBot – Beispielkonfiguration
+#
+# Kopieren nach config.toml (wird nicht committet) und ausfüllen:
+#   cp config.example.toml config.toml && chmod 600 config.toml
+#
+# Jeder Wert lässt sich per Umgebungsvariable überschreiben:
+#   STASHBOT_<SEKTION>__<SCHLÜSSEL>, z. B. STASHBOT_AI__API_KEY=...
+# Pfad zur Datei: --config oder STASHBOT_CONFIG (Standard: ./config.toml).
+
+[telegram]
+# Token von @BotFather. Pflicht für `stashbot bot`.
+bot_token = ""
+# Nur diese Chats dürfen den Bot benutzen (deine eigene Chat-ID, ggf. mehrere Geräte-Chats).
+# Alle anderen Chats bekommen keine Antwort.
+allowed_chat_ids = []
+
+[modules]
+# Aktive Module. Weitere (z. B. "calendar") folgen später.
+enabled = ["vault", "finance"]
+
+[storage]
+# Laufzeitdaten: Datenbanken, vault.key, verschlüsselte Vault-Blobs, Belege.
+data_dir = "data"
+timezone = "Europe/Berlin"
+
+[vault]
+# Dauer des Private-Modus nach /private (jede Nachricht verlängert ihn).
+private_mode_minutes = 10
+# Nach so vielen Sekunden löscht der Bot seine Bestätigung „🔒 Im Private Vault gespeichert.“
+ack_delete_seconds = 8
+# Fehlermeldungen des Vaults löschen sich nach dieser Zeit.
+error_delete_seconds = 60
+# Größte Datei in MB (die Telegram Bot API erlaubt maximal 20 MB).
+max_file_mb = 20
+# Web: automatische Sperre nach Inaktivität bzw. spätestens nach dieser Dauer.
+web_idle_lock_minutes = 5
+web_max_unlock_minutes = 30
+
+[finance]
+default_currency = "EUR"
+# Tägliche Gemini-Batch-Analyse und Review-Zeitpunkt (Zeitzone aus [storage]).
+analysis_time = "06:00:00"
+review_time = "09:00:00"
+# Wartung: Inbox-Reste, Waisen-Dateien, temporäre Dateien.
+maintenance_time = "03:30:00"
+# Danach landet ein Beleg als „Analyse fehlgeschlagen“ zum manuellen Ausfüllen im Review.
+max_analysis_attempts = 3
+
+[ai]
+# Gemini-API-Key eines Projekts MIT Abrechnung (Paid Tier: keine Trainingsnutzung).
+api_key = ""
+# Modell mit Batch-Support. Wird in Meilenstein M4 nach Prüfung der aktuellen Doku festgelegt.
+model = ""
+# Scheitert oder verfällt ein Batch, werden die Belege einzeln (synchron, Standardpreis)
+# analysiert.
+fallback_sync = true
+# Ist ein Batch nach so vielen Stunden nicht fertig: abbrechen + synchroner Fallback.
+batch_max_wait_hours = 12
+poll_interval_seconds = 300
+max_parallel_sync = 4
+timeout_seconds = 120
+
+# Preise in USD je 1 Mio. Tokens (nur für die Kostenschätzung in /usage und der Web-App).
+# [ai.prices."<modellname>"]
+# input_per_mtok_usd = 0.0
+# output_per_mtok_usd = 0.0
+# batch_discount = 0.5
+
+[web]
+# Hinter `tailscale serve` an 127.0.0.1 binden (siehe README).
+bind = "127.0.0.1"
+port = 8470
+username = "admin"
+# Erzeugen mit: stashbot hash-password
+password_hash = ""
+# Nur für lokale Tests ohne HTTPS auf false setzen.
+secure_cookies = true
+session_idle_days = 7
+# Öffentliche Adresse(n) der Web-App für den CSRF-Origin-Check,
+# z. B. ["https://stashbot.tail1234.ts.net"].
+allowed_origins = []
+
+[logging]
+level = "INFO"

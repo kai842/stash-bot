@@ -1,0 +1,840 @@
+# PLAN.md – StashBot (`stashbot`)
+
+> Architektur- und Umsetzungsplan v1. Status: **Freigegeben am 2026-12-09, alle Empfehlungen E1–E7 übernommen.**
+> Konventionen (Config, Logging, Deploy, Qualitäts-Gates) folgen bewusst dem bestehenden
+> Projekt `isin-radar` auf demselben Server.
+
+---
+
+## 0. Entscheidungen, die vor dem Start bestätigt werden sollten
+
+Diese Punkte sind echte Architekturentscheidungen. Ich empfehle jeweils die erste Option, und der
+restliche Plan geht von dieser Option aus.
+
+| # | Frage | Empfehlung (Plan-Basis) | Alternative |
+|---|-------|-------------------------|-------------|
+| E1 | **Vault-Kryptomodell** | **Asymmetrisch:** Der Bot verschlüsselt nur mit dem *Public Key*. Der *Private Key* liegt in `data/vault.key`, verschlüsselt mit der Vault-Passphrase (Argon2id). Ohne Passphrase kann niemand entschlüsseln, auch kein Angreifer mit Root-Zugriff oder einer Kopie des Backups. | Symmetrischer Schlüssel in `vault.key` (wie Fernet im isin-radar). Einfacher, aber wer die Platte oder das Backup hat, kann alles lesen. Die PIN wäre dann nur eine Zugangssperre in der UI, keine Verschlüsselung. |
+| E2 | **Prozessmodell** | **Zwei systemd-Dienste** aus einem Code-Paket: `stashbot-bot` (Telegram, Scheduler, Gemini) und `stashbot-web` (FastAPI). Beide nutzen dieselbe SQLite-Datenbank im WAL-Modus. | Ein Prozess (uvicorn im PTB-Event-Loop). Weniger Betrieb, aber stürzt die Web-App ab, ist auch der Bot weg, und die Härtung lässt sich nicht pro Dienst trennen. |
+| E3 | **Web-Zugang & HTTPS** | Web-App bindet an `127.0.0.1:8470`, davor `tailscale serve` (gültiges HTTPS-Zertifikat für `*.ts.net`). **Eine PWA lässt sich nur über HTTPS installieren.** Tailscale ist noch nicht installiert. Installation auf Server und Geräten beschreibt die README in M8. | Bindung an die LAN-IP mit Caddy und interner CA (Zertifikat muss auf jedem Gerät importiert werden) oder reines HTTP (dann keine PWA-Installation, Passwort im Klartext im LAN). |
+| E4 | **Telegram-Alben (Media Groups)** | **Jedes Foto wird ein eigener Beleg.** `media_group_id` wird gespeichert, sodass „zusammenführen“ später möglich ist. | Ein Album wird ein Beleg mit mehreren Seiten. |
+| E5 | **Nutzerkreis** | **Ein Besitzer.** `allowed_chat_ids` darf mehrere Chats enthalten (z. B. Handy und Desktop), Finanzen und Vault gehören aber derselben Person. | Mehrere Personen mit getrennten Vaults oder Haushaltsbuch. Das bräuchte `owner_id` überall und pro Person einen eigenen Vault-Schlüssel. |
+| E6 | **Fremdwährungen** | Die KI liefert Originalbetrag und -währung. Steht kein EUR-Betrag auf dem Beleg, markiert die Review-Karte „EUR-Betrag fehlt“ und der User trägt ihn ein. Es gibt **keine automatische Umrechnung in v1.** | Vorschlag auf Basis der EZB-Referenzkurse (kostenlos, ohne Key). Lässt sich als späterer Meilenstein ergänzen. |
+| E7 | **Gemini-Modell** | Konfigurierbar (`[ai] model`). Das Standardmodell (aktuelles Flash-Modell mit Batch-Support) und die Preistabelle lege ich in M4 erst nach einem Abgleich mit der aktuellen Doku fest. | – |
+
+---
+
+## 1. Leitprinzipien
+
+1. **Module sind entkoppelt.** Jedes Modul hat eigene Handler, Services, Tabellen, Speicherpfade
+   und Callback-Präfixe. Der Core kennt Module nur über das Interface `StashModule`.
+2. **Vault ist Fail-Closed.** Erkennt der Router `private`, verarbeitet ausschließlich der Vault
+   den Eingang. Schlägt der Vault fehl, gibt es niemals einen Fallback zu `finance`. Die Nachricht
+   bleibt dann im Chat und der User bekommt eine Fehlermeldung.
+3. **Kein Float für Geld.** Beträge sind überall `int`-Cents. Die KI liefert Strings, geparst wird
+   über `Decimal`.
+4. **Die KI schlägt vor, der Mensch entscheidet.** KI-Ergebnisse landen nur als Entwurf im Review.
+   Erst `✅` erzeugt eine Transaktion. Korrekturen per Freitext erzeugen einen validierten *Patch*
+   mit festen Feldern, und Python wendet ihn deterministisch an.
+5. **Jeder Zustand liegt in SQLite.** Dazu gehören Chat-Modi, wartende Eingaben, geplante
+   Löschungen, Batch-Jobs und Nachrichten-Zuordnungen. Ein Neustart verliert dadurch nichts, und
+   jeder Callback ist idempotent.
+6. **Alles ist offline testbar.** Telegram, Gemini, Uhr und Dateisystem sitzen hinter schmalen
+   Protokollen und werden in Tests durch Fakes ersetzt.
+
+---
+
+## 2. Ordnerstruktur
+
+```
+stash-bot/
+├── pyproject.toml              # hatchling, Entry-Point `stashbot`
+├── config.example.toml
+├── PLAN.md  README.md  AGENTS.md
+├── src/stashbot/
+│   ├── __main__.py             # CLI (argparse): bot | web | vault … | hash-password | db …
+│   ├── config.py               # pydantic-settings + TomlConfigSettingsSource + SecretStr
+│   ├── logging_utils.py        # SecretRedactingFilter (+ Vault-Inhalte werden nie geloggt)
+│   ├── clock.py                # Clock-Protokoll (Europe/Berlin), in Tests einfrierbar
+│   ├── core/
+│   │   ├── db.py               # aiosqlite-Verbindung, WAL, foreign_keys, busy_timeout
+│   │   ├── migrations.py       # Migrationen pro Modul und DB, Tabelle schema_migrations
+│   │   ├── module.py           # StashModule-Protokoll, ModuleRegistry, ModuleContext
+│   │   ├── intake.py           # IntakeItem, Attachment (lazy fetch), IntakeSource-Protokoll
+│   │   ├── router.py           # IntakeRouter + RouteRule (Priorität, Tags, Chat-Modus)
+│   │   ├── chat_state.py       # persistente Chat-Modi und wartende Eingaben (mit Ablauf)
+│   │   ├── messages.py         # bot_messages-Zuordnung, geplante Löschungen (Sweeper)
+│   │   ├── access.py           # Whitelist-Prüfung (als Erstes in jedem Handler)
+│   │   ├── scheduler.py        # JobSpec → PTB JobQueue, Nachholen verpasster Läufe
+│   │   └── money.py            # Betrag parsen/formatieren (de/en), Decimal ↔ Cents
+│   ├── sources/
+│   │   ├── telegram/
+│   │   │   ├── app.py          # Application-Builder, Long-Polling, Handler-Registrierung
+│   │   │   ├── source.py       # Update → IntakeItem, Album-Collector (Debounce)
+│   │   │   └── ui.py           # Callback-Codec (≤ 64 Bytes), Keyboard-Helfer
+│   │   └── imap/               # (später) IMAP-Poller → IntakeItem, nur Platzhalter-Doku
+│   ├── modules/
+│   │   ├── vault/
+│   │   │   ├── module.py       # VaultModule (Routen #private//private, /private, /done)
+│   │   │   ├── crypto.py       # X25519 + HKDF + AES-256-GCM, Argon2id-Key-Wrap
+│   │   │   ├── keyfile.py      # vault.key lesen/schreiben (0600), init/passwd/recovery
+│   │   │   ├── store.py        # Blob-Ablage (atomar), vault.db-Index
+│   │   │   ├── service.py      # ingest(): Download → Encrypt → Verify → Delete → Ack
+│   │   │   ├── thumbs.py       # Thumbnail im RAM (Pillow), danach verschlüsselt
+│   │   │   ├── cli.py          # stashbot vault init|passwd|list|export|delete|recovery
+│   │   │   └── web.py          # APIRouter /vault (Unlock, Galerie, Preview, Download)
+│   │   ├── finance/
+│   │   │   ├── module.py       # FinanceModule (Fallback-Route, Commands, Jobs)
+│   │   │   ├── models.py       # Pydantic: Receipt, Transaction, Category, ExtractionResult, Patch
+│   │   │   ├── repo.py         # SQL-Zugriff (receipts, transactions, categories, …)
+│   │   │   ├── intake.py       # Eingang → Inbox-Datei + Receipt(pending) + Karte
+│   │   │   ├── cards.py        # Texte und Keyboards für Eingangs- und Review-Karten
+│   │   │   ├── handlers.py     # Callbacks fi:* / fr:*, Befehle /analyze /review /usage /cat
+│   │   │   ├── analysis/
+│   │   │   │   ├── client.py   # LLMClient-Protokoll + GeminiClient (google-genai)
+│   │   │   │   ├── prompt.py   # Systemprompt, JSON-Schema, Kategorienliste
+│   │   │   │   ├── preprocess.py # EXIF-Rotation, Downscale, PDF-Prüfung
+│   │   │   │   ├── batch.py    # Submit / Poll / Reconcile / Ergebnisse / Fallback
+│   │   │   │   ├── sync.py     # /analyze now, Freitext-Korrektur
+│   │   │   │   └── usage.py    # Token- und Kostenerfassung
+│   │   │   ├── review.py       # Review-Runden, Nummerierung, Aktionen, Bestätigen
+│   │   │   ├── files.py        # Inbox → Archiv YYYY/MM, Löschen, Waisen-Bereinigung
+│   │   │   └── web.py          # APIRouter: Dashboard, Liste, Detail, Kategorien, Export, Status
+│   │   └── (calendar/, notes/  # später – gleiches Interface)
+│   └── web/
+│       ├── app.py              # FastAPI-Factory, Middleware (Security-Header, CSRF, Session)
+│       ├── auth.py             # Login (argon2-cffi), Server-Side-Sessions, Rate-Limit
+│       ├── templates/          # Jinja2 (base, login, finance/*, vault/*)
+│       └── static/             # app.css (Tailwind-Build), vendor/htmx + chart.js, sw.js, manifest, icons
+├── tests/                      # pytest, pytest-asyncio; Fakes für Telegram, Gemini, Clock
+├── tools/tailwind/             # tailwind.config.js + input.css; Build über das Standalone-CLI (ohne Node)
+└── deploy/
+    ├── install.sh  update.sh  backup.sh
+    ├── stashbot-bot.service  stashbot-web.service
+    └── stashbot-backup.service  stashbot-backup.timer
+```
+
+**Laufzeitdaten** (`/opt/stashbot/data`, Besitzer `stashbot`, `0700`):
+
+```
+data/
+├── stashbot.db            # Core + Finance
+├── vault.key              # 0600 – Public Key + Passphrase-verschlüsselter Private Key
+├── vault/
+│   ├── vault.db           # eigener Index, enthält nur Chiffrat und Wrapped Keys
+│   └── blobs/ab/<uuid>.bin
+├── finance/
+│   ├── inbox/<receipt_id>-<rand>.<ext>
+│   └── archive/YYYY/MM/<tx_id>-<slug>.<ext>
+└── tmp/                   # Staging für Gemini-JSONL, wird nach jedem Lauf geleert
+```
+
+Vault und Finance nutzen **getrennte SQLite-Dateien**. Finance-Code und Finance-Web-Routen öffnen
+`vault.db` nie. Exporte, Volltextsuche und Dashboard können Vault-Daten dadurch gar nicht erst
+erreichen.
+
+---
+
+## 3. Modul-Architektur
+
+### 3.1 Interfaces (`core/module.py`, `core/intake.py`)
+
+```python
+class Attachment(Protocol):
+    kind: Literal["photo", "document", "video", "audio", "voice"]
+    mime: str | None
+    file_name: str | None
+    size: int | None
+    async def fetch(self) -> bytearray: ...            # nur in den RAM, nie auf die Platte
+
+@dataclass(frozen=True)
+class IntakeItem:
+    source: Literal["telegram", "email"]                 # später: "email"
+    chat_id: int
+    message_ids: tuple[int, ...]                         # mehrere bei Alben
+    received_at: datetime
+    text: str | None                                     # Text oder Caption ohne Routing-Tag
+    raw_caption: str | None
+    attachments: tuple[Attachment, ...]
+    media_group_id: str | None
+    reply_to: BotMessageRef | None                       # Antwort auf eine eigene Bot-Nachricht
+
+class StashModule(Protocol):
+    name: str                                            # "vault", "finance", später "calendar"
+    db_name: str                                         # "core" | "vault"
+    def migrations(self) -> Sequence[Migration]: ...
+    def route_rules(self) -> Sequence[RouteRule]: ...    # Tags, Befehle, Fallback
+    def telegram_handlers(self) -> Sequence[BaseHandler]: ...  # Befehle + Callback-Präfix
+    async def handle_intake(self, item: IntakeItem, ctx: ModuleContext) -> None: ...
+    async def handle_text_input(self, state: ChatState, text: str, ctx: ModuleContext) -> bool: ...
+    def jobs(self) -> Sequence[JobSpec]: ...             # z. B. Analyse 06:00, Review 09:00
+    def web_router(self) -> APIRouter | None: ...
+    def register_cli(self, sub: argparse._SubParsersAction) -> None: ...
+```
+
+Ein neues Modul (z. B. `calendar`) besteht nur aus einer Klasse plus einem Eintrag in
+`[modules] enabled = ["vault", "finance"]`. Ein neuer Eingangskanal (IMAP) liefert `IntakeItem`s
+an denselben Router.
+
+### 3.2 Routing-Reihenfolge (`IntakeRouter`)
+
+Die erste passende Regel gewinnt:
+
+1. **Wartende Eingabe** in `chat_state` (z. B. „neuen Betrag für Beleg 42 eingeben“) → das Modul,
+   dem diese Eingabe gehört.
+2. **Antwort auf eine Bot-Nachricht** (`reply_to` → `bot_messages`) → das Modul, das diese
+   Nachricht geschickt hat (z. B. Freitext-Korrektur auf eine Review-Karte).
+3. **Expliziter Tag** im ersten Token oder `#private` an beliebiger Stelle. Der Abgleich ignoriert
+   Groß- und Kleinschreibung: `private`, `#private`, `/private` → `vault`. Der restliche Text wird
+   der Vault-Titel. (Später z. B. `#termin` → `calendar`.)
+4. **Aktiver Chat-Modus** `vault` (nach `/private`, bis `/done` oder Timeout von standardmäßig
+   10 min, jede Nachricht verlängert ihn). Der Modus liegt in der DB, damit nach einem Neustart
+   nicht plötzlich Fotos bei Finance landen.
+5. **Text mit `#<Nummer>`** (z. B. „Bei #2 …“), während es offene Review-Einträge gibt →
+   `finance` als Korrektur.
+6. **Fallback** → `finance` (neuer Beleg).
+
+**Album-Collector:** Telegram hängt die Caption nur an *ein* Foto eines Albums. Der Collector
+sammelt deshalb alle Updates mit derselben `media_group_id` (Debounce 1,5 s) und routet die
+Gruppe *als Ganzes*. Steht `#private` an irgendeinem Element, geht das ganze Album in den Vault.
+Beim Routing wird keine Datei heruntergeladen.
+
+**Absichtlich so gewählt:** Eine Fehl-Zuordnung landet eher im Vault, wo keine KI läuft, als bei
+Finance. Bearbeitete Nachrichten (`edited_message`) routen wir nicht neu, das steht in der
+Dokumentation.
+
+---
+
+## 4. Datenbankschema
+
+Gemeinsame Einstellungen: `PRAGMA journal_mode=WAL; foreign_keys=ON; busy_timeout=5000;
+synchronous=NORMAL`. Zeitstempel sind ISO-8601-UTC-Strings, Daten (`DATE`) sind `YYYY-MM-DD`.
+Beträge sind `INTEGER` Cents und immer positiv. Das Vorzeichen ergibt sich aus `type`.
+
+### 4.1 `stashbot.db` – Core
+
+```sql
+CREATE TABLE schema_migrations (
+  module TEXT NOT NULL, version INTEGER NOT NULL, applied_at TEXT NOT NULL,
+  PRIMARY KEY (module, version));
+
+CREATE TABLE chat_state (                       -- Modi + wartende Eingaben
+  chat_id INTEGER NOT NULL, kind TEXT NOT NULL,  -- 'mode' | 'await_input'
+  module TEXT NOT NULL, action TEXT,             -- z. B. 'vault' / 'amount', 'new_category'
+  ref_id INTEGER, payload TEXT,                  -- JSON
+  expires_at TEXT NOT NULL,
+  PRIMARY KEY (chat_id, kind));
+
+CREATE TABLE bot_messages (                     -- Nachricht → Entität (Reply-Routing, Kartenupdate)
+  chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+  module TEXT NOT NULL, kind TEXT NOT NULL,      -- 'intake_card' | 'review_card' | 'ack' | …
+  ref_id INTEGER, created_at TEXT NOT NULL,
+  PRIMARY KEY (chat_id, message_id));
+
+CREATE TABLE scheduled_deletions (              -- überlebt Neustarts (Vault-Ack, Spuren)
+  chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+  delete_after TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (chat_id, message_id));
+
+CREATE TABLE job_runs (                         -- Nachholen nach Downtime, Status in der Web-App
+  job TEXT PRIMARY KEY, last_started_at TEXT, last_finished_at TEXT,
+  last_status TEXT, last_error TEXT);
+
+CREATE TABLE web_sessions (
+  id_hash TEXT PRIMARY KEY,                      -- SHA-256 des Cookie-Werts
+  csrf_token TEXT NOT NULL, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL, user_agent TEXT);
+
+CREATE TABLE auth_attempts (                    -- Rate-Limit Login + Vault-Unlock
+  scope TEXT NOT NULL, client TEXT NOT NULL, at TEXT NOT NULL, success INTEGER NOT NULL);
+CREATE INDEX ix_auth_attempts ON auth_attempts(scope, client, at);
+```
+
+### 4.2 `stashbot.db` – Finance
+
+```sql
+CREATE TABLE accounts (                         -- v1: genau ein Standardkonto
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+  currency TEXT NOT NULL DEFAULT 'EUR', is_default INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+
+CREATE TABLE categories (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  applies_to TEXT NOT NULL DEFAULT 'expense'     -- 'expense' | 'income' | 'both'
+    CHECK (applies_to IN ('expense','income','both')),
+  keep_file INTEGER NOT NULL DEFAULT 0,
+  is_fixed_default INTEGER NOT NULL DEFAULT 0,   -- für spätere Fixkosten-Logik
+  color TEXT, icon TEXT,                         -- '#RRGGBB', Emoji
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL);
+
+CREATE TABLE recurring_rules (                  -- vorbereitet, in v1 ohne UI und Logik
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+  type TEXT NOT NULL, amount_cents INTEGER, currency TEXT NOT NULL DEFAULT 'EUR',
+  category_id INTEGER REFERENCES categories(id), account_id INTEGER REFERENCES accounts(id),
+  rrule TEXT NOT NULL,                           -- RFC-5545-RRULE
+  start_date TEXT NOT NULL, end_date TEXT, active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL);
+
+CREATE TABLE ai_batch_jobs (
+  id INTEGER PRIMARY KEY,
+  provider TEXT NOT NULL DEFAULT 'gemini',
+  mode TEXT NOT NULL CHECK (mode IN ('batch','sync')),
+  display_name TEXT NOT NULL UNIQUE,             -- 'stashbot-<id>' → Abgleich nach Absturz
+  remote_name TEXT UNIQUE,                       -- 'batches/…'
+  model TEXT NOT NULL,
+  state TEXT NOT NULL,                           -- preparing|submitted|running|succeeded|failed|cancelled|expired|ingested
+  request_count INTEGER NOT NULL,
+  input_file TEXT, result_file TEXT,             -- Gemini-Files-API-Namen (werden danach gelöscht)
+  created_at TEXT NOT NULL, submitted_at TEXT, completed_at TEXT, ingested_at TEXT,
+  poll_count INTEGER NOT NULL DEFAULT 0, error TEXT);
+
+CREATE TABLE receipts (                         -- Eingangs- und Review-Lebenszyklus
+  id INTEGER PRIMARY KEY,
+  status TEXT NOT NULL CHECK (status IN
+    ('pending','batch_submitted','awaiting_review','analysis_failed','confirmed','discarded')),
+  source TEXT NOT NULL DEFAULT 'telegram',       -- telegram|manual|email
+  kind TEXT NOT NULL CHECK (kind IN ('photo','document','text')),
+  chat_id INTEGER, message_id INTEGER, media_group_id TEXT,
+  received_at TEXT NOT NULL,
+  caption_text TEXT,                             -- Text oder Caption des Users
+  content_sha256 TEXT,                           -- Duplikatwarnung
+  -- Vorwahl durch den User (Phase A)
+  type TEXT NOT NULL DEFAULT 'expense' CHECK (type IN ('expense','income','transfer')),
+  type_set_by_user INTEGER NOT NULL DEFAULT 0,
+  category_id INTEGER REFERENCES categories(id),
+  category_set_by_user INTEGER NOT NULL DEFAULT 0,
+  category_later INTEGER NOT NULL DEFAULT 0,
+  keep_file_override INTEGER,                    -- NULL = Kategorie entscheidet, 0/1 = manuell
+  -- Arbeitskopie (KI-Entwurf, durch Review editierbar)
+  amount_cents INTEGER, currency TEXT,
+  original_amount_minor INTEGER, original_currency TEXT,
+  transaction_date TEXT, merchant_or_party TEXT, short_title TEXT,
+  ai_notes TEXT, user_notes TEXT,
+  document_kind TEXT,                            -- receipt|invoice|screenshot|object|text|other
+  suggested_category TEXT,                       -- Name, falls nicht existent → „anlegen?“
+  confidence REAL, confidence_warning TEXT,
+  ai_raw_json TEXT,                              -- validiertes Ergebnis (Audit, Re-Apply)
+  -- Analyse-Verwaltung
+  batch_job_id INTEGER REFERENCES ai_batch_jobs(id),
+  batch_key TEXT,                                -- 'r<id>a<attempt>'
+  analysis_attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  -- Review
+  review_round_id INTEGER REFERENCES review_rounds(id),
+  review_number INTEGER,                         -- „#2“ innerhalb der Runde
+  transaction_id INTEGER REFERENCES transactions(id),
+  confirmed_at TEXT, discarded_at TEXT, updated_at TEXT NOT NULL);
+CREATE INDEX ix_receipts_status ON receipts(status);
+CREATE INDEX ix_receipts_sha ON receipts(content_sha256);
+
+CREATE TABLE review_rounds (
+  id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL,
+  started_at TEXT NOT NULL, closed_at TEXT);
+
+CREATE TABLE transactions (
+  id INTEGER PRIMARY KEY,
+  type TEXT NOT NULL CHECK (type IN ('expense','income','transfer')),
+  status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed','projected')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+  currency TEXT NOT NULL DEFAULT 'EUR',
+  original_amount_minor INTEGER, original_currency TEXT,
+  transaction_date TEXT NOT NULL,
+  merchant_or_party TEXT, short_title TEXT NOT NULL,
+  notes TEXT, ai_notes TEXT,
+  category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+  account_id INTEGER REFERENCES accounts(id),
+  transfer_account_id INTEGER REFERENCES accounts(id),   -- später für 'transfer'
+  source TEXT NOT NULL CHECK (source IN ('telegram','manual','email','recurring','bank_import')),
+  source_receipt_id INTEGER REFERENCES receipts(id),
+  recurring_rule_id INTEGER REFERENCES recurring_rules(id),
+  is_fixed INTEGER NOT NULL DEFAULT 0,
+  external_ref TEXT,                             -- später Bank-Import-ID (Dedupe)
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX ix_tx_date ON transactions(transaction_date);
+CREATE INDEX ix_tx_cat ON transactions(category_id, transaction_date);
+
+CREATE VIRTUAL TABLE transactions_fts USING fts5(
+  merchant_or_party, short_title, ai_notes, notes,
+  content='transactions', content_rowid='id',
+  tokenize='unicode61 remove_diacritics 2');      -- + Trigger AI/AU/AD zur Synchronisation
+
+CREATE TABLE attachments (                      -- Datei-Lebenszyklus, mehrere pro Beleg möglich (E-Mail)
+  id INTEGER PRIMARY KEY,
+  receipt_id INTEGER REFERENCES receipts(id) ON DELETE SET NULL,
+  transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+  storage TEXT NOT NULL CHECK (storage IN ('inbox','archive','deleted')),
+  file_path TEXT,                                -- relativ zu data/finance, NULL nach Löschung
+  mime TEXT NOT NULL, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
+  original_name TEXT,
+  created_at TEXT NOT NULL, archived_at TEXT, file_deleted_at TEXT);
+
+CREATE TABLE ai_usage (                         -- nur Zahlen, nie Prompts oder Antworten
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL,
+  module TEXT NOT NULL, purpose TEXT NOT NULL,   -- extract_batch|extract_sync|correction
+  model TEXT NOT NULL, batch_job_id INTEGER, receipt_id INTEGER,
+  input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+  thinking_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd_micros INTEGER NOT NULL);              -- aus der Preistabelle in config.toml
+```
+
+**Seed-Kategorien** (anpassbar): Lebensmittel, Drogerie, Restaurant & Café, Mobilität, Wohnen,
+Haushalt, Kleidung, Gesundheit, Freizeit, Abos & Software, Versicherung, Geschenke, Sonstiges
+(Ausgaben). Dazu **Technik, Garantie, Steuer** (mit `keep_file=1`) sowie Gehalt, Erstattung und
+Sonstige Einnahme (Einnahmen).
+
+### 4.3 `vault/vault.db` – getrennt
+
+```sql
+CREATE TABLE schema_migrations (module TEXT, version INTEGER, applied_at TEXT,
+  PRIMARY KEY (module, version));
+
+CREATE TABLE vault_items (
+  seq INTEGER PRIMARY KEY,                       -- Reihenfolge (verrät nur die Abfolge)
+  id TEXT NOT NULL UNIQUE,                       -- UUID4, auch der Blob-Name
+  key_version INTEGER NOT NULL,                  -- Rotation/Passphrase-Wechsel
+  wrapped_dek BLOB NOT NULL,                     -- Ephemeral Pubkey ‖ Nonce ‖ AES-GCM(DEK)
+  meta_ct BLOB NOT NULL,                         -- AES-GCM(DEK, JSON-Metadaten)
+  blob_size INTEGER NOT NULL,                    -- Größe des Chiffrats
+  blob_sha256 TEXT NOT NULL,                     -- Hash des Chiffrats (Integrität, Backup-Check)
+  has_thumb INTEGER NOT NULL DEFAULT 0,
+  deleted INTEGER NOT NULL DEFAULT 0);
+```
+
+Klartext gibt es in `vault.db` **nicht**: keine Zeitstempel, keine Dateinamen, keine MIME-Typen,
+keine Titel. Alles davon steht verschlüsselt in `meta_ct` (`received_at`, `kind`, `mime`,
+`original_name`, `title`, `plain_size`, `plain_sha256`, `telegram_date`). Nach dem Entsperren
+entschlüsselt die Web-App die Metadaten im RAM, um sie zu sortieren und anzuzeigen.
+
+---
+
+## 5. Zustandsmaschinen
+
+### 5.1 Finance
+
+```
+                ┌───────────── /analyze now (sync) ─────────────┐
+                │                                               ▼
+ [Eingang] → pending ── 06:00 / /analyze ─→ batch_submitted ──→ awaiting_review ──✅──→ confirmed
+                ▲   │                          │  Batch failed/expired     │  🗑️        (Transaktion erstellt,
+                │   │ 🗑️                        │  (attempts < max)         ▼            Datei archiviert oder gelöscht)
+                │   ▼                          └──────→ pending        discarded (Datei gelöscht)
+                │ discarded                             │ attempts ≥ max
+                │                                       ▼
+                └──── 🔁 „Erneut analysieren“ ───── analysis_failed ──✅ (manuell ausgefüllt)──→ confirmed
+```
+
+- **Phase A (Eingang):** Datei herunterladen → `data/finance/inbox/` (atomar über
+  `tmp` + `rename`, `0600`) → SHA-256 berechnen → `receipts(pending)` + `attachments(inbox)` →
+  Eingangskarte schicken. Ist der SHA-256 schon bekannt, erscheint „⚠️ Gleicher Beleg wurde schon
+  am … erfasst“ mit `🗑️`.
+- **Eingangskarte** (Callbacks `fi:<op>:<receipt_id>[:<arg>]`):
+  - Zeile 1: `💸 Ausgabe ✓` | `💰 Einnahme` (`fi:t:42`)
+  - Kategorien: 3 pro Zeile, gefiltert nach Typ, sortiert nach Nutzungshäufigkeit, mit
+    Seitenwechsel `fi:p:42:1` (`fi:c:42:7`)
+  - Letzte Zeile: `➕ Neue Kategorie` (`fi:n:42`), `⏭️ Später` (`fi:l:42`), `📌 Behalten`
+    (`fi:k:42`), `🗑️` (`fi:d:42`)
+  - Nach der Auswahl klappt die Karte zu einer Zusammenfassung zusammen, mit `✏️ Ändern`. Das ist
+    so lange möglich, bis der Status nicht mehr `pending` ist.
+  - `➕ Neue Kategorie` setzt `chat_state(await_input, finance, new_category, ref=42)` und schickt
+    eine ForceReply. Der Name wird validiert (Länge, Duplikate ohne Groß-/Kleinschreibung), danach
+    angelegt und zugewiesen.
+- **Belege ohne Preis (z. B. Flohmarkt, Objektfoto):** Ist auf dem Foto kein Preis zu sehen,
+  wird der Eintrag trotzdem normal gespeichert (`amount_cents = NULL`). Die KI setzt
+  `document_kind = 'object'`, beschreibt den Gegenstand in `short_title` und liefert
+  `amount = null`. Ihr ist ausdrücklich verboten, einen Preis zu schätzen. Steht ein Betrag in der
+  Caption (z. B. „Flohmarkt 5 €“), wird er übernommen. Optional lässt sich der Betrag schon auf der
+  Eingangskarte per `💶 Betrag` (`fi:a:42`) eintragen. Im Review um 09:00 zeigt die Karte
+  „💶 Preis fehlt“ und öffnet bei `✅` statt der Bestätigung die Betragseingabe. Eine Transaktion
+  entsteht nie ohne Betrag. `✅ Alle offenen bestätigen` überspringt solche Einträge und nennt sie
+  in der Rückmeldung.
+- **Phase B (Analyse):** siehe §7. Bei Erfolg werden die Felder der Arbeitskopie gesetzt. Typ und
+  Kategorie, die der User gewählt hat, überschreibt die KI **nicht**. Weicht ihr Vorschlag deutlich
+  ab, erscheint er als Hinweis in der Karte.
+- **Phase C (Review, 09:00):** Eine neue `review_round` nummeriert alle `awaiting_review`- und
+  `analysis_failed`-Einträge mit 1…n. Es folgen eine Kopfnachricht, eine Karte pro Eintrag
+  (`bot_messages` speichert die Zuordnung) und eine Fußnachricht mit `✅ Alle offenen bestätigen`.
+  - Callbacks `fr:<op>:<receipt_id>`: `ok` bestätigen, `t` Typ umschalten, `a` Betrag (ForceReply,
+    Parser `core/money.py`: `14,50`, `14.50`, `1.234,56`, `€ 3`), `c` Kategorie, `k` Beleg behalten,
+    `d` verwerfen (mit Rückfrage), `img` Beleg anzeigen (schickt die Datei als Antwort), `re`
+    erneut analysieren. Karten werden per `edit_message_text` in place aktualisiert.
+  - **Freitext-Korrektur:** Eine Antwort auf eine Karte oder eine Nachricht mit „#n“ löst einen
+    synchronen Gemini-Aufruf aus. Er bekommt **nur den aktuellen Entwurf als JSON und die
+    Anweisung**, nicht die Datei, und liefert einen strikt validierten `ReceiptPatch`
+    (`amount`, `currency`, `type`, `category_name`, `merchant_or_party`, `short_title`,
+    `transaction_date`, `notes_append`, `keep_file` – alle optional). Python wendet den Patch an.
+    Ist eine Kategorie unbekannt, folgt die Rückfrage `➕ „Urlaub“ anlegen?`. Danach wird die Karte
+    neu gesendet. Bezieht sich die Anweisung auf mehrere Einträge (`#2 und #3`), liefert das
+    Schema eine Liste von Patches.
+  - Kommt der Batch nach 09:00, schickt der Bot die Review-Nachrichten **sofort nach der
+    Ingestion** (Flag `review_due` in `job_runs`). `/review` geht jederzeit manuell.
+  - Am nächsten Tag kommen noch offene Einträge einer alten Runde in die neue Runde und werden neu
+    nummeriert. Alte Karten bekommen dann einen Hinweis „→ jetzt #n“.
+- **Phase D (Bestätigen):** In einer Transaktion: `INSERT transactions` → `receipts.status =
+  confirmed` → Dateiaktion → `attachments` aktualisieren. Die Dateiaktion (verschieben oder
+  löschen) läuft **nach dem Commit** und ist idempotent. Ein Cleanup-Job repariert halb
+  abgeschlossene Zustände (Datei noch in der Inbox, obwohl der Status `confirmed` ist).
+  - `keep_file = keep_file_override ?? category.keep_file`
+  - Ist das Ergebnis `false`, wird die Datei gelöscht: `attachments.storage='deleted'`,
+    `file_path=NULL`, `file_deleted_at` gesetzt.
+  - Ist es `true`, wird die Datei nach `archive/YYYY/MM/` verschoben (Monat = `transaction_date`):
+    `storage='archive'`, `transaction_id` gesetzt.
+  - Hinweis zum sicheren Löschen: Überschreiben bringt auf einer SSD nichts. Wir nutzen `unlink`
+    und verlassen uns auf das wöchentliche `fstrim` (Standard unter Mint). Die eigentliche
+    Schutzmaßnahme ist das kurze Leben der Inbox-Dateien.
+- **Wartung (täglich 03:30):** Verworfene oder bestätigte Inbox-Reste löschen, Waisen-Dateien
+  ohne DB-Zeile löschen, `data/tmp/` leeren, Gemini-Files älter als 24 h remote löschen, alte
+  `auth_attempts` und `web_sessions` entfernen.
+
+### 5.2 Vault (`VaultService.ingest`)
+
+```
+Eingang (geroutet) ─→ ① Download in den RAM (bytearray, Bot-API-Limit 20 MB)
+                    ─→ ② DEK = os.urandom(32); Chiffrat = AES-256-GCM(DEK, Nonce, Inhalt, AAD=item_id)
+                         Metadaten = AES-GCM(DEK, Nonce2, JSON, AAD=item_id‖"meta")
+                         Thumbnail (nur Fotos, Pillow im RAM) = AES-GCM(DEK, Nonce3, …)
+                         wrapped_dek = ECIES(Vault-Public-Key, DEK)
+                    ─→ ③ Schreiben: blobs/xx/<id>.bin.part → fsync → rename → fsync(dir)
+                    ─→ ④ Prüfen: Datei zurücklesen, Größe und SHA-256 des Chiffrats vergleichen,
+                         plain_size == Telegram-file_size, DB-Zeile committed
+                    ─→ ⑤ delete_message(User-Nachricht[en]) – erst jetzt
+                    ─→ ⑥ Ack „🔒 Im Private Vault gespeichert.“ → scheduled_deletions(+8 s)
+                    ─→ ⑦ bytearrays mit Nullen überschreiben (best effort), Referenzen freigeben
+Fehler in ①–④  → Teil-Dateien löschen, User-Nachricht BLEIBT, Fehlermeldung (auch sie löscht
+                 sich selbst nach 60 s), kein Fallback zu Finance
+Fehler in ⑤    → Eintrag ist sicher gespeichert. Erneut versuchen über scheduled_deletions,
+                 nach 48 h (Telegram-Limit) Hinweis „bitte manuell löschen“
+```
+
+- **Typen:** Fotos, Dokumente (beliebiger MIME-Typ), Text, Sprachnachrichten, Videos bis 20 MB.
+  Größere Dateien lehnt der Bot mit einem Hinweis ab (das Limit kommt von der Bot API).
+- **Text:** Der Text selbst ist der Inhalt (MIME `text/plain`), ein Titel ist optional.
+- **`/private`** setzt den Chat-Modus und antwortet „🔒 Private-Modus aktiv (10 min, /done
+  beendet)“. Auch diese Antwort löscht sich selbst nach dem Ende des Modus. Der Befehl `/private`
+  selbst wird ebenfalls gelöscht.
+- **Grenzen, offen dokumentiert:** Was auf dem Gerät des Users liegt, kann der Bot nicht löschen.
+  Ob Telegram die Datei nach dem Löschen intern vorhält, können wir nicht beeinflussen. Python
+  garantiert kein sicheres Überschreiben des Arbeitsspeichers. Gegenmaßnahmen dafür stehen in §6.
+
+---
+
+## 6. Sicherheitskonzept Private Vault
+
+**Kryptografie** (`cryptography` ≥ 44, keine eigenen Primitive):
+
+| Element | Verfahren |
+|---------|-----------|
+| Inhalt, Metadaten, Thumbnail | AES-256-GCM, zufälliger 256-Bit-DEK pro Item, 96-Bit-Nonce pro Blob, AAD = Item-ID + Blob-Typ (verhindert, dass Blobs vertauscht werden) |
+| DEK-Wrapping | ECIES: X25519 mit Ephemeral Key → HKDF-SHA256 (info=`stashbot-vault-v1`) → AES-256-GCM |
+| `vault.key` | JSON `{version, public_key, kdf: {argon2id, m=64 MiB, t=3, p=1, salt}, enc_private_key: AES-GCM}`, Rechte `0600` |
+| Recovery | `stashbot vault init` zeigt **einmalig** einen Recovery-Key (Private Key, Base32 in Gruppen) zum Ausdrucken oder für den Passwortmanager. Ist die Passphrase weg und der Recovery-Key auch, sind die Daten verloren. Das ist Absicht. |
+| Passphrase ändern | `stashbot vault passwd`: Nur `enc_private_key` wird neu verschlüsselt, die Blobs bleiben unverändert. |
+| PIN vs. Passphrase | Erlaubt, aber `init` warnt: Eine kurze PIN ist bei Zugriff auf `vault.key` (z. B. aus dem Backup) offline per Brute Force angreifbar. Empfohlen sind mindestens 4 zufällige Wörter. |
+
+**Folge von E1:** Der Bot-Prozess bekommt den Private Key nie zu sehen. Er kann nur schreiben.
+Entschlüsseln können nur die Web-App nach dem Unlock und die CLI nach Eingabe der Passphrase.
+
+**Web-Unlock (`/vault`):**
+- Der Zugang setzt den normalen Login voraus, die Vault-Passphrase kommt zusätzlich dazu.
+- Unlock: Argon2id (in `asyncio.to_thread`) → Private Key in einen **prozesslokalen**
+  `VaultKeyring` (dict `vault_session_id → (key, last_seen, created)`). Er liegt nur im RAM und ist
+  nach einem Neustart weg, die Sitzung ist dann gesperrt.
+- Eigenes Cookie `stash_vault`: HttpOnly, Secure, SameSite=Strict, `Path=/vault`. Es ist an die
+  Login-Session gebunden, ein Logout löscht auch den Keyring-Eintrag.
+- Automatische Sperre nach **5 min Inaktivität**, Höchstdauer **30 min**, Button `🔒 Sperren`. Ein
+  Hintergrund-Task räumt abgelaufene Einträge alle 30 s ab.
+- Rate-Limit: Nach 5 Fehlversuchen in 15 min ist der Unlock 15 min gesperrt. **Jeder
+  Fehlversuch** löst eine Telegram-Benachrichtigung aus („⚠️ Fehlgeschlagener Vault-Unlock von
+  <IP>“, wird nicht automatisch gelöscht).
+- Antwort-Header auf allen `/vault`-Routen: `Cache-Control: no-store, max-age=0`, `Pragma:
+  no-cache`, `Expires: 0`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy` ohne Inline-Skripte, `Cross-Origin-Resource-Policy: same-origin`.
+- Vorschau inline nur für eine Allowlist (`image/jpeg|png|webp|gif`, `application/pdf`,
+  `text/plain` als escaped Text). Alles andere, ausdrücklich auch HTML und SVG, nur mit
+  `Content-Disposition: attachment`. Der Server entschlüsselt on the fly in den RAM und streamt die
+  Antwort.
+- Der Service Worker der PWA cacht nur `/static/*`. Für `/vault/*` und `/api/*` greift er nie ein,
+  es gibt also keinen Offline-Cache für sensible Daten.
+- Löschen im Web: Blob löschen, Zeile auf `deleted=1` setzen, Metadaten leeren.
+
+**CLI (per SSH):** `stashbot vault list` (fragt die Passphrase per `getpass` ab, zeigt Metadaten),
+`stashbot vault export <id|--all> --out DIR` (warnt ausdrücklich: schreibt Klartext auf die
+Platte; Ausgabe mit `0600`), `stashbot vault export <id> --stdout`, `stashbot vault delete <id>`,
+`stashbot vault verify` (prüft Hashes der Chiffrate, ohne Passphrase möglich). Die CLI läuft als
+Nutzer `stashbot` (`sudo -u stashbot /opt/stashbot/.venv/bin/stashbot vault …`).
+
+**Härtung des Betriebs:**
+- In beiden systemd-Units `MemorySwapMax=0` (Klartext kann nicht in die Swap-Datei geraten) und
+  `LimitCORE=0` (keine Core-Dumps mit Klartext).
+- Der Logger schreibt im Vault-Modul nur Item-IDs, nie Inhalte, Titel oder Dateinamen. Ein Test
+  stellt sicher, dass `caplog` bei einem Vault-Ingest keine Captions enthält.
+
+---
+
+## 7. Gemini-Batch-Analyse
+
+**SDK:** `google-genai` hinter `LLMClient`, einem Protokoll mit `upload_file`, `create_batch`,
+`get_batch`, `download_file`, `delete_file`, `cancel_batch`, `list_batches`, `generate`
+(synchron). Tests nutzen `FakeLLMClient`. Die genauen Feldnamen (JSONL-Format, `responseJsonSchema`
+und `usageMetadata` in Ergebnissen) prüfe ich zu Beginn von M4 gegen die aktuelle SDK-Version.
+
+**Datenschutz:** Ein Projekt mit Abrechnung (Paid Tier) ist Voraussetzung, nur dort gilt „keine
+Trainingsnutzung“. Daten aus dem Vault erreichen diesen Code nie, denn der `LLMClient` gehört
+ausschließlich dem Finance-Modul.
+
+**Ablauf `submit_batch()`** (täglich 06:00 Europe/Berlin über `run_daily`, oder `/analyze`):
+1. Alle `pending`-Belege laden. Ist die Liste leer, endet der Lauf ohne Aufruf.
+2. `ai_batch_jobs(state='preparing', display_name='stashbot-<id>')` committen.
+3. Pro Beleg vorverarbeiten. Bilder: EXIF-Rotation, längste Kante 2048 px, JPEG mit Qualität 85.
+   PDFs: unverändert bis 20 MB oder 30 Seiten, sonst `analysis_failed` mit Begründung. Danach die
+   Datei über die Files API hochladen. Text-Belege brauchen keinen Upload.
+4. JSONL bauen, eine Zeile pro Beleg:
+   `{"key": "r42a1", "request": {systemInstruction, contents: [file_data|text, Kontext],
+   generationConfig: {responseMimeType: "application/json", responseJsonSchema: …,
+   temperature: 0}}}`. Der Kontext pro Beleg enthält die Vorwahl des Users (Typ, Kategorie), die
+   Caption, das Eingangsdatum und die Kategorienliste.
+5. JSONL hochladen → `batches.create(model, src=file, display_name)`. Erst danach in **einer**
+   DB-Transaktion: Job `submitted` und `remote_name` setzen, Belege auf `batch_submitted` mit
+   `batch_job_id` und `batch_key`, `analysis_attempts += 1`.
+6. **Absturz zwischen 5a und 5b:** Beim Start sucht `reconcile()` per `list_batches` nach Jobs
+   mit dem Präfix `stashbot-`, die lokal noch `preparing` sind, und übernimmt sie oder bricht sie
+   ab.
+
+**Polling** (`run_repeating`, alle 5 min, `first=60`, nur solange Jobs offen sind):
+- `JOB_STATE_SUCCEEDED`: Ergebnis-JSONL herunterladen. Jede Zeile über `key` zuordnen, nicht über
+  die Reihenfolge. Ein Treffer gilt nur, wenn der Beleg noch `batch_submitted` mit **demselben**
+  `batch_job_id` ist (veraltete oder doppelte Ergebnisse werden ignoriert). Die Antwort wird mit
+  `ExtractionResult.model_validate_json` geprüft. Bei Erfolg: `awaiting_review` und `ai_usage`
+  schreiben. Bei einem Fehler in der Zeile oder ungültigem JSON: zurück auf `pending`, oder
+  `analysis_failed`, wenn `attempts ≥ max_attempts` (Standard 3). Danach die Remote-Dateien
+  löschen, Job auf `ingested`. Ist es nach 09:00, wird Review ausgelöst.
+- `FAILED`, `CANCELLED` oder `EXPIRED`: Alle betroffenen Belege gehen zurück auf `pending`, oder
+  auf `analysis_failed`, wenn das Maximum erreicht ist. Ist `fallback_sync = true` (Standard),
+  läuft für sie sofort eine **synchrone Einzelanalyse** zum Standardpreis. Telegram-Hinweis an den
+  User.
+- **Maximale Wartezeit:** Ist ein Job nach `batch_max_wait_hours` (Standard 12) noch offen, folgen
+  `cancel` und der synchrone Fallback.
+- Transiente Fehler (429, 5xx, Netzwerk): Exponentieller Backoff mit Jitter (1 s → 60 s, 5
+  Versuche) pro API-Aufruf. Der Job bleibt bestehen und wird im nächsten Poll erneut versucht.
+  Erst nach 24 h ohne Erfolg geht der Job in `failed`.
+- **Nachholen:** Hat der Server um 06:00 nicht gelaufen (laut `job_runs`), wird der Lauf beim
+  Start nachgeholt. Dasselbe gilt für den Review um 09:00.
+
+**`/analyze now`:** Dieselbe Vorverarbeitung und derselbe Prompt, aber `generate()` pro Beleg mit
+Inline-Daten (keine Files API), maximal 4 Aufrufe parallel, `mode='sync'` in `ai_batch_jobs`.
+Danach kommen die Review-Karten sofort.
+
+**Ausgabe-Schema (`ExtractionResult`, Pydantic, `extra='forbid'`):**
+
+```python
+amount: str | None              # Decimal-String "14.50", Regex ^\d{1,9}(\.\d{1,2})?$
+currency: str                   # ISO-4217, Standard "EUR"
+original_amount: str | None; original_currency: str | None
+transaction_date: date | None   # Fallback: Eingangsdatum (in Python gesetzt)
+merchant_or_party: str | None   # ≤ 120 Zeichen
+short_title: str                # ≤ 80 Zeichen
+document_kind: Literal["receipt", "invoice", "screenshot", "object", "text", "other"]
+suggested_type: Literal["expense", "income"]
+suggested_category: str | None  # Name aus der Liste oder ein neuer Vorschlag
+ai_notes: str | None            # ≤ 600 Zeichen; Rechnungsnummer, Fristen, Garantie, MwSt., Pfand …
+confidence: float               # 0..1
+confidence_warning: str | None
+```
+
+Python validiert nachträglich: Ein Datum in der Zukunft oder älter als 2 Jahre erzeugt eine
+Warnung. Ein Betrag von 0 erzeugt eine Warnung. Ein fehlender Betrag ist kein Fehler, sondern der Zustand „Preis fehlt“ (siehe §5.1). Hat der User den Typ vorgewählt, gewinnt seine
+Wahl.
+
+**Prompt-Injection:** Text auf einem Beleg kann das Modell nicht dazu bringen, etwas auszuführen.
+Die Ausgabe ist durch das Schema eingeschränkt, und jedes Ergebnis geht erst ins Review.
+
+**Kosten:** Die Preistabelle steht in `config.toml`
+(`[ai.prices."<model>"] input_per_mtok`, `output_per_mtok`, `batch_discount = 0.5`). Pro Antwort
+wird `usage_metadata` erfasst. `/usage` zeigt Werte für heute, den Monat und insgesamt, aufgeteilt
+nach Zweck. Die Web-App zeigt dieselben Zahlen mit Diagramm.
+
+---
+
+## 8. Web-App (FastAPI + Jinja2 + HTMX)
+
+- **Auth:** Der Benutzername steht in `[web] username`. Das Passwort steht als Argon2id-PHC-Hash
+  (`argon2-cffi`) in `[web] password_hash` und wird mit `stashbot hash-password` erzeugt.
+  Server-seitige Sessions (`web_sessions`), Cookie `stash_session` mit HttpOnly, Secure (abschaltbar
+  nur für `127.0.0.1`-Tests) und SameSite=Lax. Leerlauf-Timeout 7 Tage, Rotation beim Login.
+  Login-Rate-Limit wie beim Vault.
+- **CSRF:** Synchronizer-Token pro Session. Formulare enthalten ein Hidden-Feld, HTMX schickt den
+  Header `X-CSRF-Token` über `hx-headers` auf `<body>`. Zusätzlich wird bei allen
+  zustandsändernden Methoden `Origin` bzw. `Referer` geprüft.
+- **Security-Header global:** CSP `default-src 'self'; img-src 'self' blob: data:; frame-ancestors
+  'none'`, HSTS (wenn hinter HTTPS), `X-Frame-Options: DENY`. Alle Assets kommen aus
+  `static/vendor`, es gibt kein CDN.
+- **Seiten:**
+  - `/` **Dashboard:** Monatsauswahl, Einnahmen, Ausgaben, Saldo, Sparquote
+    (`(Einnahmen − Ausgaben) / Einnahmen`), Vergleich mit dem Vormonat (Δ absolut und in %),
+    Donut nach Kategorie, Balken über 12 Monate. Chart.js bekommt die Daten als JSON-Endpunkt.
+  - `/transactions`: Volltextsuche über FTS5 (Präfixsuche), Filter für Zeitraum, Typ, Kategorie
+    und „hat Beleg“. Paginierung mit HTMX, Laden beim Scrollen.
+  - `/transactions/{id}`: Bearbeiten aller Felder inklusive `ai_notes`, Beleg-Vorschau (Bild oder
+    PDF), Download, Löschen (mit Rückfrage; die archivierte Datei wird mitgelöscht).
+    `/transactions/new`: manuelles Anlegen mit optionalem Datei-Upload (`source='manual'`).
+  - `/categories`: Anlegen, Umbenennen, Farbe, Emoji-Icon, `keep_file`, `applies_to`, Archivieren
+    (Löschen nur, wenn keine Transaktionen daran hängen).
+  - `/status`: Anzahl in der Queue (`pending`, `batch_submitted`, `awaiting_review`,
+    `analysis_failed`), letzte Jobläufe, offene Batches, KI-Kosten.
+  - `/export.csv?from=&to=`: Semikolon-getrennt, UTF-8 mit BOM, Dezimalkomma, damit Excel und
+    LibreOffice die Datei ohne Nacharbeit in deutscher Locale öffnen.
+  - `/vault`: siehe §6. Getrennte Templates und Router, kein gemeinsames Partial mit Finance.
+- **PWA:** `manifest.webmanifest` (Name, Icons in 192 und 512 px plus maskable, `display:
+  standalone`, Theme-Farbe), `sw.js` (Cache-first nur für `/static/`, Network-only für alles
+  andere), Dark Mode über `prefers-color-scheme`, Mobile-first-Layout mit unterer Navigationsleiste
+  auf Smartphones.
+- **Tailwind:** Das Standalone-CLI (eine Binärdatei ohne Node) baut `static/app.css`. Die gebaute
+  CSS-Datei wird committed, sodass der Server zur Laufzeit keinen Build braucht.
+- Die Web-App ruft **nie** Gemini auf und sendet nichts an Telegram. Die einzige Ausnahme ist die
+  Unlock-Warnung (direkter `sendMessage`-Aufruf über httpx mit dem Bot-Token, keine Abhängigkeit
+  von PTB).
+
+---
+
+## 9. Konfiguration (`config.toml`, Auszug)
+
+```toml
+[telegram]
+bot_token = ""                 # SecretStr
+allowed_chat_ids = [123456789]
+
+[modules]
+enabled = ["vault", "finance"]
+
+[storage]
+data_dir = "data"
+timezone = "Europe/Berlin"
+
+[vault]
+private_mode_minutes = 10
+ack_delete_seconds = 8
+web_idle_lock_minutes = 5
+web_max_unlock_minutes = 30
+
+[finance]
+default_currency = "EUR"
+analysis_time = "06:00"
+review_time = "09:00"
+max_analysis_attempts = 3
+
+[ai]
+api_key = ""                   # SecretStr
+model = "<in M4 festlegen>"
+fallback_sync = true
+batch_max_wait_hours = 12
+[ai.prices."<model>"]
+input_per_mtok_usd = 0.0
+output_per_mtok_usd = 0.0
+batch_discount = 0.5
+
+[web]
+bind = "127.0.0.1"
+port = 8470
+username = "kai"
+password_hash = ""             # stashbot hash-password
+secure_cookies = true
+
+[logging]
+level = "INFO"
+```
+
+Umgebungsvariablen überschreiben die Datei: `STASHBOT_<SECTION>__<KEY>`, die Config-Datei kommt
+aus `STASHBOT_CONFIG`. Beim Start registriert sich jedes `SecretStr` beim Log-Filter.
+
+---
+
+## 10. Betrieb
+
+- **`deploy/install.sh`** (analog zu isin-radar): Systemnutzer `stashbot`, `git clone` nach
+  `/opt/stashbot` (root:root, read-only), venv und `pip install .`, `config.toml` mit
+  `root:stashbot 0640`, `data/` mit `stashbot 0700`, Migrationen,
+  `stashbot vault init` interaktiv (wenn `vault.key` fehlt), Units aktivieren. Vorab-Prüfungen
+  wie bei isin-radar.
+- **`deploy/update.sh`:** `git pull` der Arbeitskopie → neuen Stand nach `/opt/stashbot` →
+  `pip install` → Dienste stoppen → Backup → Migrationen → Dienste starten → Health-Check
+  (`/healthz` und `systemctl is-active`).
+- **Units:** `stashbot-bot.service` (nur ausgehende Verbindungen) und `stashbot-web.service`
+  (lauscht auf `127.0.0.1:8470`) mit derselben Härtung wie isin-radar (`ProtectSystem=strict`,
+  `ReadWritePaths=/opt/stashbot/data`, `CapabilityBoundingSet=`, `SystemCallFilter=@system-service`,
+  `UMask=0077`, …), dazu `MemorySwapMax=0` und `LimitCORE=0`. Die Web-Unit bekommt zusätzlich
+  `IPAddressDeny=any` und `IPAddressAllow=localhost` (sowie das Tailscale-Netz 100.64.0.0/10, falls
+  sie direkt bindet).
+- **Backup** (`stashbot-backup.timer`, täglich 02:30): `sqlite3 .backup` von `stashbot.db` und
+  `vault.db` mit `integrity_check`, Kopien von `vault.key` und `config.toml`, abgelegt in
+  `/var/backups/stashbot/<stamp>/` (`0700`), Aufbewahrung 14 Tage.
+  **Wichtig (steht so in der README):** `data/vault/blobs/` (nur Chiffrat, darf auch in eine
+  Cloud) und `data/finance/archive/` (**Klartext**, nur verschlüsselt extern sichern, z. B. mit
+  restic) sind *nicht* im täglichen Snapshot. Dafür gibt es eine Anleitung für ein externes
+  Backup. Der Recovery-Key gehört offline aufbewahrt. Die README enthält außerdem eine Anleitung
+  für eine Probe-Wiederherstellung.
+
+---
+
+## 11. Tests & Qualität
+
+- `pytest` + `pytest-asyncio` (`asyncio_mode=auto`) + `respx`. **Alle Tests laufen offline.**
+- Fakes: `FakeBot` (zeichnet `send`, `edit` und `delete` auf und liefert Datei-Bytes),
+  `FakeLLMClient` (programmierbare Batch-Zustände und Ergebnis-JSONL), `FrozenClock`, temporäres
+  `data_dir`, In-Memory-DB oder DB unter `tmp_path`.
+- Schwerpunkte:
+  - Router-Prioritäten, Album-Collector (Caption auf dem 2. Element), Persistenz des Chat-Modus
+    über einen Neustart hinweg
+  - Vault: Krypto-Roundtrip, Manipulation (Bitflip im Blob, Blob-Tausch per AAD), falsche
+    Passphrase, Reihenfolge Encrypt → Verify → Delete, Fehlerpfad (Nachricht bleibt, kein
+    Finance-Eintrag), kein Klartext in `data_dir` (rekursive Byte-Suche nach dem Testinhalt) und
+    im Log
+  - Finance: Callback-Codec ≤ 64 Bytes, Betragsparser (Tabelle mit über 30 Fällen),
+    Zustandsübergänge (ungültige Übergänge werfen eine Exception), idempotente Callbacks,
+    Batch-Zuordnung über `key` (gemischte Reihenfolge, fehlende und unbekannte Keys, veralteter
+    Job), Fallback, Nachholen nach Downtime, Patch-Anwendung, Archivieren und Löschen beim
+    Bestätigen
+  - Web: Login, CSRF-Ablehnung, Rate-Limit, Header `no-store` auf `/vault`, Auto-Lock nach
+    Leerlauf (Uhr wird gefaked), Vorschau-Allowlist, CSV-Format, FTS-Suche
+- Gates nach jedem Meilenstein: `pytest -q`, `ruff check src tests`, `ruff format --check`,
+  `mypy src` (strict, Plugin `pydantic.mypy`).
+- Dazu eine `AGENTS.md` mit den harten Regeln: Fail-Closed im Vault, keine Floats für Geld, keine
+  KI im Vault, `callback_data` ≤ 64 Bytes, Access-Check als Erstes in jedem Handler.
+
+---
+
+## 12. Meilensteine
+
+Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Checkboxen.
+
+- [x] **M0 – Gerüst:** `git init`, `pyproject.toml` (Dependencies: python-telegram-bot[job-queue],
+  pydantic, pydantic-settings, aiosqlite, cryptography≥44, argon2-cffi, google-genai, fastapi,
+  uvicorn, jinja2, python-multipart, pillow, httpx), `config.py`, `logging_utils.py`, `clock.py`,
+  `core/db.py` und `core/migrations.py`, CLI-Gerüst, `AGENTS.md`, `config.example.toml`,
+  `.gitignore`.
+- [ ] **M1 – Core-Intake:** Telegram-App (Long-Polling), Access-Control, `IntakeItem`,
+  Album-Collector, `IntakeRouter`, `chat_state`, `bot_messages`, Sweeper für
+  `scheduled_deletions`, Modul-Registry und Scheduler (inklusive Nachholen).
+- [ ] **M2 – Vault (Bot + CLI):** `crypto.py`, `keyfile.py`, `store.py`, `vault.db`, `ingest`
+  mit allen Schritten ①–⑦, `/private` und `/done`, Thumbnails, CLI-Befehle
+  `init|passwd|list|export|delete|verify|recovery`.
+- [ ] **M3 – Finance-Eingang:** Schema und Seed, Kategorien, Inbox-Ablage, Duplikatwarnung,
+  Eingangskarte mit allen Buttons (inklusive `💶 Betrag`), neue Kategorie per ForceReply, `/cat`-Liste.
+- [ ] **M4 – KI-Analyse:** Abgleich mit der Doku (Modell, Preise, JSONL-Format), `LLMClient` und
+  `GeminiClient`, Vorverarbeitung, Prompt und Schema, Batch-Submit, -Poll, -Reconcile und
+  -Ingest, Fallback, `/analyze`, `/analyze now`, `ai_usage`, `/usage`.
+- [ ] **M5 – Review & Abschluss:** Review-Runden um 09:00 bzw. nach dem Batch, Karten und
+  Aktionen, Betragseingabe, „Preis fehlt“-Ablauf, Freitext-Korrektur mit Patch, „Alle bestätigen“, Bestätigen →
+  Transaktion, Archivieren oder Löschen, Wartungsjob.
+- [ ] **M6 – Web-Grundlage & Finance-UI:** FastAPI-Factory, Auth, Sessions, CSRF, Header,
+  Layout, Tailwind-Build, PWA, Dashboard, Liste mit FTS, Detail und Bearbeiten, manuelles
+  Anlegen, Kategorien, CSV-Export, Status- und Kostenseite.
+- [ ] **M7 – Web-Vault:** Unlock und Keyring, Auto-Lock, Rate-Limit mit Telegram-Warnung,
+  Galerie mit Thumbnails, Vorschau, Download, Löschen.
+- [ ] **M8 – Betrieb & Doku:** `install.sh`, `update.sh`, `backup.sh`, Units und Timer,
+  Anleitung für `tailscale serve`, README (Einrichtung, BotFather, Gemini Paid Tier, Backup und
+  Restore, Grenzen des Vaults), Probe-Installation auf dem Server.
+
+**Später (nur vorbereitet):** IMAP-Quelle, Modul `calendar` (`#termin` → Google Calendar),
+`notes` und `bookmarks`, wiederkehrende Buchungen (`recurring_rules` → `projected`), Konten und
+Umbuchungen, Bank-Import (CSV/CAMT), EZB-Kurse, Album als ein Beleg mit mehreren Seiten.

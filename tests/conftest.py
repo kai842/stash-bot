@@ -1,0 +1,35 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from stashbot.clock import FrozenClock
+from stashbot.core.db import Database
+
+
+@pytest.fixture(autouse=True)
+def _isolated_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """No test may pick up a real config or STASHBOT_* variable from the environment."""
+    import os
+
+    for key in list(os.environ):
+        if key.startswith("STASHBOT_"):
+            monkeypatch.delenv(key)
+    yield
+
+
+@pytest.fixture
+def clock() -> FrozenClock:
+    return FrozenClock(datetime(2026, 12, 9, 8, 0, tzinfo=UTC))
+
+
+@pytest.fixture
+async def db(tmp_path: Path) -> AsyncIterator[Database]:
+    database = await Database.open(tmp_path / "test.db")
+    try:
+        yield database
+    finally:
+        await database.close()

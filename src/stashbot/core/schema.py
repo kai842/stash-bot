@@ -1,0 +1,71 @@
+"""Core tables in ``stashbot.db`` (PLAN.md §4.1)."""
+
+from __future__ import annotations
+
+from stashbot.core.migrations import Migration
+
+CORE_MIGRATIONS: tuple[Migration, ...] = (
+    Migration(
+        module="core",
+        version=1,
+        description="chat state, bot messages, scheduled deletions, jobs, web sessions",
+        sql="""
+CREATE TABLE chat_state (
+  chat_id INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('mode', 'await_input')),
+  module TEXT NOT NULL,
+  action TEXT,
+  ref_id INTEGER,
+  payload TEXT,
+  expires_at TEXT NOT NULL,
+  PRIMARY KEY (chat_id, kind)
+);
+
+CREATE TABLE bot_messages (
+  chat_id INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  module TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ref_id INTEGER,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (chat_id, message_id)
+);
+CREATE INDEX ix_bot_messages_ref ON bot_messages(module, kind, ref_id);
+
+CREATE TABLE scheduled_deletions (
+  chat_id INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  delete_after TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (chat_id, message_id)
+);
+CREATE INDEX ix_scheduled_deletions_due ON scheduled_deletions(delete_after);
+
+CREATE TABLE job_runs (
+  job TEXT PRIMARY KEY,
+  last_started_at TEXT,
+  last_finished_at TEXT,
+  last_status TEXT,
+  last_error TEXT,
+  payload TEXT
+);
+
+CREATE TABLE web_sessions (
+  id_hash TEXT PRIMARY KEY,
+  csrf_token TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  user_agent TEXT
+);
+
+CREATE TABLE auth_attempts (
+  scope TEXT NOT NULL,
+  client TEXT NOT NULL,
+  at TEXT NOT NULL,
+  success INTEGER NOT NULL
+);
+CREATE INDEX ix_auth_attempts ON auth_attempts(scope, client, at);
+""",
+    ),
+)
