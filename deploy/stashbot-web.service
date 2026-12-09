@@ -3,7 +3,7 @@
 # Installation: sudo bash deploy/install.sh   (see README)
 # Live log:     journalctl -u stashbot-web -f
 #
-# Listens only on loopback ([web] bind = "127.0.0.1"); tailscale serve terminates HTTPS.
+# Listens only on loopback (web.bind = "127.0.0.1"); tailscale serve terminates HTTPS.
 # Outgoing traffic: only the Telegram warning after a failed vault unlock, so no IPAddressDeny.
 # The vault's private key exists only in this process's RAM while the vault is unlocked.
 

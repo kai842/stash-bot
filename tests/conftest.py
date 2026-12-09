@@ -11,13 +11,15 @@ from stashbot.core.db import Database
 
 
 @pytest.fixture(autouse=True)
-def _isolated_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     """No test may pick up a real config or STASHBOT_* variable from the environment."""
     import os
 
     for key in list(os.environ):
         if key.startswith("STASHBOT_"):
             monkeypatch.delenv(key)
+    # Settings() without an explicit file must not read the developer's ./config.toml.
+    monkeypatch.setenv("STASHBOT_CONFIG", str(tmp_path / "no-config.toml"))
     yield
 
 

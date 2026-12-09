@@ -5,7 +5,7 @@ Commands (milestone in brackets until implemented):
   web              run the web app (FastAPI/uvicorn)
   vault …          init | passwd | recover | list | export | delete | verify
   db migrate       create/upgrade the databases
-  hash-password    create the Argon2id hash for [web] password_hash
+  hash-password    create the Argon2id hash for web.password_hash
   check-config     validate config.toml and print a redacted summary
 """
 
@@ -42,7 +42,7 @@ def _build_parser() -> argparse.ArgumentParser:
     db_sub = db.add_subparsers(dest="db_command", required=True)
     db_sub.add_parser("migrate", help="Datenbanken anlegen bzw. migrieren")
 
-    hp = sub.add_parser("hash-password", help="Argon2id-Hash für [web] password_hash erzeugen")
+    hp = sub.add_parser("hash-password", help="Argon2id-Hash für web.password_hash erzeugen")
     hp.add_argument("--stdin", action="store_true", help="Passwort von stdin lesen")
     sub.add_parser("check-config", help="Konfiguration prüfen")
     return parser
@@ -100,7 +100,7 @@ def _cmd_check_config(settings: Settings) -> int:
     )
     if not settings.web.allowed_origins:
         print(
-            "  Hinweis:       [web] allowed_origins ist leer – hinter `tailscale serve` die "
+            "  Hinweis:       web.allowed_origins ist leer – hinter `tailscale serve` die "
             "HTTPS-Adresse eintragen, sonst werden Formulare abgewiesen."
         )
     return 0
@@ -109,7 +109,7 @@ def _cmd_check_config(settings: Settings) -> int:
 def _cmd_web(settings: Settings) -> int:
     if settings.web.password_hash is None:
         print(
-            "[web] password_hash fehlt – erst `stashbot hash-password` ausführen.",
+            "web.password_hash fehlt – erst `stashbot hash-password` ausführen.",
             file=sys.stderr,
         )
         return 2

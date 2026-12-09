@@ -286,7 +286,7 @@ def create_app(
         ):
             log.warning("Anfrage mit fremdem Origin abgewiesen")
             return PlainTextResponse(
-                "Ungültiger Ursprung. Ist [web] allowed_origins gesetzt?", status_code=403
+                "Ungültiger Ursprung. Ist web.allowed_origins gesetzt?", status_code=403
             )
         response = await call_next(request)
         is_html = response.headers.get("content-type", "").startswith("text/html")

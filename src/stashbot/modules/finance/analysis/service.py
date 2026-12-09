@@ -158,13 +158,13 @@ class AnalysisService:
     def model(self) -> str:
         model = self._settings.ai.model
         if not model:
-            raise LLMUnavailableError("[ai] model ist nicht gesetzt")
+            raise LLMUnavailableError("ai.model ist nicht gesetzt")
         return model
 
     def client(self) -> LLMClient:
         if self._client is None:
             if self._settings.ai.api_key is None:
-                raise LLMUnavailableError("[ai] api_key ist nicht gesetzt")
+                raise LLMUnavailableError("ai.api_key ist nicht gesetzt")
             self._client = self._client_factory()
         return self._client
 

@@ -78,7 +78,21 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 
 ## 3. Gemini-API-Key (Paid Tier)
 
-StashBot nutzt Gemini nur für Belege, **nie** für den Vault. Nimm einen Key aus einem Projekt
+StashBot nutzt Gemini nur für Belege, **nie** für den Vault.
+
+> **Nur Google Gemini.** Ein OpenAI-, Claude-, Mistral- oder sonstiger Key funktioniert **nicht**,
+> auch nicht über eine „OpenAI-kompatible“ Adresse. Der Bot nutzt Funktionen, die es so nur bei
+> Gemini gibt:
+> - die **Gemini Batch API** (Aufträge über Stunden, 50 % Rabatt, Abfrage per Job-Name),
+> - die **Gemini Files API**, über die Fotos und PDFs hochgeladen und im Batch referenziert werden,
+> - das **JSON-Schema-Format** und die `thinking_level`-Einstellung von Gemini,
+> - Gemini-Modellnamen und -Preise für die Kostenschätzung.
+>
+> Ein anderer Anbieter bräuchte eine eigene Implementierung der Schnittstelle `LLMClient` in
+> `src/stashbot/modules/finance/analysis/client.py` (Upload, Batch anlegen/abfragen/abbrechen,
+> Einzelaufruf) und eine Anpassung der Konfiguration. Das ist derzeit nicht eingebaut.
+
+Nimm einen Key aus einem Projekt
 **mit Abrechnung**: Im kostenlosen Tier darf Google die Eingaben zur Verbesserung seiner Modelle
 verwenden, im Paid Tier nicht.
 
@@ -92,7 +106,7 @@ verwenden, im Paid Tier nicht.
 Was es kostet: Die Analyse läuft als Batch (50 % günstiger). Ein Beleg kostet je nach Größe
 Bruchteile eines Cents. Den echten Verbrauch zeigen `/usage` im Bot und die Statusseite der
 Web-App. Für `gemini-3.8-flash` hat Google zum **01.01.2027 den doppelten Preis** angekündigt; die
-eingebauten Preise rechnen schon damit. Günstiger ist `model = "gemini-3.5-flash-lite"`.
+eingebauten Preise rechnen schon damit. Günstiger ist `ai.model = "gemini-3.5-flash-lite"`.
 
 ---
 
@@ -104,15 +118,20 @@ cp config.example.toml config.toml && chmod 600 config.toml
 .venv/bin/stashbot hash-password        # fragt das Web-Passwort ab, gibt den Hash aus
 ```
 
-Pflichtfelder in `config.toml`:
+Alle Pflichtfelder stehen ganz oben in `config.toml` („Teil 1“); darunter folgen die
+Parameter mit Standardwerten („Teil 2“):
 
-| Abschnitt | Schlüssel | Wert |
-|---|---|---|
-| `[telegram]` | `bot_token` | Token von @BotFather |
-| `[telegram]` | `allowed_chat_ids` | `[deine Chat-ID]` |
-| `[ai]` | `api_key` | Gemini-Key (Paid Tier) |
-| `[web]` | `password_hash` | Ausgabe von `stashbot hash-password` (in einfachen Anführungszeichen `'…'`) |
-| `[web]` | `allowed_origins` | kommt in Schritt 6 dazu, z. B. `["https://stashbot.tail1234.ts.net"]` |
+| Schlüssel | Wert |
+|---|---|
+| `telegram.bot_token` | Token von @BotFather |
+| `telegram.allowed_chat_ids` | `[deine Chat-ID]` |
+| `ai.api_key` | **Gemini**-Key (Paid Tier), kein anderer Anbieter (Abschnitt 3) |
+| `web.password_hash` | Ausgabe von `stashbot hash-password` (in einfachen Anführungszeichen `'…'`) |
+| `web.allowed_origins` | kommt in Schritt 6 dazu, z. B. `["https://stashbot.tail1234.ts.net"]` |
+
+Die Datei nutzt die TOML-Punkt-Schreibweise: `web.port = 8470` bedeutet dasselbe wie `port = 8470`
+unter `[web]`. Füge deshalb **keine** zusätzlichen `[telegram]`-, `[ai]`- oder `[web]`-Blöcke
+hinzu; TOML erlaubt jede Sektion nur einmal, `check-config` meldet sonst einen Fehler.
 
 `data_dir` musst du nicht anpassen, auf dem Server setzen die Dienste ihn auf
 `/opt/stashbot/data`. Prüfen:
@@ -210,12 +229,11 @@ tailscale serve status
 Diese Adresse kommt in die Config, sonst lehnt die Web-App Formulare ab (CSRF-Schutz):
 
 ```toml
-[web]
-allowed_origins = ["https://kai842-home-server.tail1234.ts.net"]
+web.allowed_origins = ["https://kai842-home-server.tail1234.ts.net"]
 ```
 
 ```bash
-cd ~/stash-bot && nano config.toml      # Zeile oben eintragen
+cd ~/stash-bot && nano config.toml      # vorhandene Zeile web.allowed_origins in Teil 1 ändern
 sudo bash deploy/update.sh --config
 ```
 
@@ -223,7 +241,7 @@ sudo bash deploy/update.sh --config
 
 1. Die **Tailscale-App** installieren (iOS, Android, macOS, Windows, Linux) und mit **demselben
    Konto** anmelden.
-2. Die Adresse im Browser öffnen und mit Benutzer `admin` (bzw. `[web] username`) und deinem
+2. Die Adresse im Browser öffnen und mit Benutzer `admin` (bzw. `web.username`) und deinem
    Web-Passwort anmelden.
 3. Als App installieren:
    - iPhone (Safari): Teilen → **Zum Home-Bildschirm**

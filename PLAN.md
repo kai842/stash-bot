@@ -19,7 +19,7 @@ restliche Plan geht von dieser Option aus.
 | E4 | **Telegram-Alben (Media Groups)** | **Jedes Foto wird ein eigener Beleg.** `media_group_id` wird gespeichert, sodass „zusammenführen“ später möglich ist. | Ein Album wird ein Beleg mit mehreren Seiten. |
 | E5 | **Nutzerkreis** | **Ein Besitzer.** `allowed_chat_ids` darf mehrere Chats enthalten (z. B. Handy und Desktop), Finanzen und Vault gehören aber derselben Person. | Mehrere Personen mit getrennten Vaults oder Haushaltsbuch. Das bräuchte `owner_id` überall und pro Person einen eigenen Vault-Schlüssel. |
 | E6 | **Fremdwährungen** | Die KI liefert Originalbetrag und -währung. Steht kein EUR-Betrag auf dem Beleg, markiert die Review-Karte „EUR-Betrag fehlt“ und der User trägt ihn ein. Es gibt **keine automatische Umrechnung in v1.** | Vorschlag auf Basis der EZB-Referenzkurse (kostenlos, ohne Key). Lässt sich als späterer Meilenstein ergänzen. |
-| E7 | **Gemini-Modell** | Konfigurierbar (`[ai] model`). Standard seit M4 (Doku-Abgleich 2026-12-09): `gemini-3.8-flash` (stabil, Batch-fähig); günstigere Alternative `gemini-3.5-flash-lite`. `gemini-2.5-flash` wurde am 2026-12-01 abgeschaltet. | – |
+| E7 | **Gemini-Modell** | Nur Google Gemini (Batch API, Files API, JSON-Schema; andere Anbieter bräuchten eine eigene `LLMClient`-Implementierung). Modell konfigurierbar (`ai.model`). Standard seit M4 (Doku-Abgleich 2026-12-09): `gemini-3.8-flash` (stabil, Batch-fähig); günstigere Alternative `gemini-3.5-flash-lite`. `gemini-2.5-flash` wurde am 2026-12-01 abgeschaltet. | – |
 
 ---
 

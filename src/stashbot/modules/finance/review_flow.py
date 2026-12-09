@@ -44,7 +44,7 @@ ASK_AMOUNT_CONFIRM = (
 ASK_AMOUNT = "Welcher Betrag gilt für #{num}? (z. B. <code>14,50</code>)"
 ASK_CATEGORY = "Wie soll die neue Kategorie für #{num} heißen?"
 NO_AI = (
-    "Freitext-Korrekturen brauchen Gemini ([ai] api_key). Nutze die Buttons – oder für den "
+    "Freitext-Korrekturen brauchen Gemini (ai.api_key). Nutze die Buttons – oder für den "
     "Betrag einfach <code>#2 12,50</code>."
 )
 NOT_UNDERSTOOD = (

@@ -3,72 +3,104 @@
 # Kopieren nach config.toml (wird nicht committet) und ausfüllen:
 #   cp config.example.toml config.toml && chmod 600 config.toml
 #
+# Teil 1 enthält alles, was du eintragen musst. Teil 2 sind Parameter mit sinnvollen Standardwerten.
 # Jeder Wert lässt sich per Umgebungsvariable überschreiben:
 #   STASHBOT_<SEKTION>__<SCHLÜSSEL>, z. B. STASHBOT_AI__API_KEY=...
 # Pfad zur Datei: --config oder STASHBOT_CONFIG (Standard: ./config.toml).
+#
+# Schreibweise: `ai.api_key = ...` ist gleichbedeutend mit `api_key = ...` unter `[ai]`.
+# Eine Sektion darf in TOML nur einmal vorkommen; darum nutzt die Datei durchgehend diese
+# Punkt-Schreibweise und keine [telegram]-, [ai]- oder [web]-Blöcke.
 
-[telegram]
-# Token von @BotFather. Pflicht für `stashbot bot`.
-bot_token = ""
-# Nur diese Chats dürfen den Bot benutzen (deine eigene Chat-ID, ggf. mehrere Geräte-Chats).
-# Alle anderen Chats bekommen keine Antwort.
-allowed_chat_ids = []
+# ════════════════════════════════════════════════════════════════════════════════════════
+# Teil 1 – Pflichtangaben (README §2–§6)
+# ════════════════════════════════════════════════════════════════════════════════════════
 
-[modules]
+# Bot-Token von @BotFather.
+telegram.bot_token = ""
+# Deine Chat-ID(s); alle anderen Chats bekommen keine Antwort. Beispiel: [123456789]
+telegram.allowed_chat_ids = []
+
+# Google-Gemini-API-Key (aistudio.google.com) eines Projekts MIT Rechnungskonto.
+# NUR Gemini: OpenAI-, Claude- oder andere Keys funktionieren hier nicht (siehe README §3).
+ai.api_key = ""
+
+# Passwort-Hash für die Web-App; erzeugen mit: .venv/bin/stashbot hash-password
+web.password_hash = ""
+# Tailscale-Adresse der Web-App (nach `tailscale serve`), z. B. ["https://host.tail1234.ts.net"]
+web.allowed_origins = []
+
+# ════════════════════════════════════════════════════════════════════════════════════════
+# Teil 2 – Parameter (Standardwerte passen meist)
+# ════════════════════════════════════════════════════════════════════════════════════════
+
+# ── Module ──────────────────────────────────────────────────────────────────────────────
 # Aktive Module. Weitere (z. B. "calendar") folgen später.
-enabled = ["vault", "finance"]
+modules.enabled = ["vault", "finance"]
 
-[storage]
+# ── Speicher ────────────────────────────────────────────────────────────────────────────
 # Laufzeitdaten: Datenbanken, vault.key, verschlüsselte Vault-Blobs, Belege.
-data_dir = "data"
-timezone = "Europe/Berlin"
+storage.data_dir = "data"
+storage.timezone = "Europe/Berlin"
 
-[vault]
+# ── Vault ───────────────────────────────────────────────────────────────────────────────
 # Dauer des Private-Modus nach /private (jede Nachricht verlängert ihn).
-private_mode_minutes = 10
+vault.private_mode_minutes = 10
 # Nach so vielen Sekunden löscht der Bot seine Bestätigung „🔒 Im Private Vault gespeichert.“
-ack_delete_seconds = 8
+vault.ack_delete_seconds = 8
 # Fehlermeldungen des Vaults löschen sich nach dieser Zeit.
-error_delete_seconds = 60
+vault.error_delete_seconds = 60
 # Größte Datei in MB (die Telegram Bot API erlaubt maximal 20 MB).
-max_file_mb = 20
+vault.max_file_mb = 20
 # Web: automatische Sperre nach Inaktivität bzw. spätestens nach dieser Dauer.
-web_idle_lock_minutes = 5
-web_max_unlock_minutes = 30
+vault.web_idle_lock_minutes = 5
+vault.web_max_unlock_minutes = 30
 
-[finance]
-default_currency = "EUR"
-# Tägliche Gemini-Batch-Analyse und Review-Zeitpunkt (Zeitzone aus [storage]).
-analysis_time = "06:00:00"
-review_time = "09:00:00"
+# ── Finanzen ────────────────────────────────────────────────────────────────────────────
+finance.default_currency = "EUR"
+# Tägliche Gemini-Batch-Analyse und Review-Zeitpunkt (Zeitzone aus storage.timezone).
+finance.analysis_time = "06:00:00"
+finance.review_time = "09:00:00"
 # Wartung: Inbox-Reste, Waisen-Dateien, temporäre Dateien.
-maintenance_time = "03:30:00"
+finance.maintenance_time = "03:30:00"
 # Danach landet ein Beleg als „Analyse fehlgeschlagen“ zum manuellen Ausfüllen im Review.
-max_analysis_attempts = 3
+finance.max_analysis_attempts = 3
 
-[ai]
-# Gemini-API-Key eines Projekts MIT Abrechnung (Paid Tier: keine Trainingsnutzung).
-api_key = ""
-# Stabiles Flash-Modell mit Batch-Support (Stand 2026-12-09). Alternative, günstiger und ohne
-# angekündigte Preiserhöhung: "gemini-3.5-flash-lite".
-model = "gemini-3.8-flash"
+# ── KI (nur Google Gemini) ──────────────────────────────────────────────────────────────
+# Gemini-Modell mit Batch-API-Support (Stand 2026-12-09). Alternative, günstiger und ohne
+# angekündigte Preiserhöhung: "gemini-3.5-flash-lite". Andere Anbieter: siehe README §3.
+ai.model = "gemini-3.8-flash"
 # Optional: "minimal", "low", "medium" oder "high" (leer = Standard des Modells). Weniger
 # Denken spart Output-Tokens; vor dem Ändern einmal mit /analyze now testen.
-thinking_level = ""
+ai.thinking_level = ""
 # Scheitert oder verfällt ein Batch, werden die Belege einzeln (synchron, Standardpreis)
 # analysiert.
-fallback_sync = true
+ai.fallback_sync = true
 # Ist ein Batch nach so vielen Stunden nicht fertig: abbrechen + synchroner Fallback.
-batch_max_wait_hours = 12
-poll_interval_seconds = 300
-max_parallel_sync = 4
-timeout_seconds = 120
+ai.batch_max_wait_hours = 12
+ai.poll_interval_seconds = 300
+ai.max_parallel_sync = 4
+ai.timeout_seconds = 120
 
+# ── Web-App ─────────────────────────────────────────────────────────────────────────────
+# Hinter `tailscale serve` an 127.0.0.1 binden (siehe README).
+web.bind = "127.0.0.1"
+web.port = 8470
+web.username = "admin"
+# Nur für lokale Tests ohne HTTPS auf false setzen.
+web.secure_cookies = true
+web.session_idle_days = 7
+
+# ── Logging ─────────────────────────────────────────────────────────────────────────────
+logging.level = "INFO"
+
+# ── KI-Preise ───────────────────────────────────────────────────────────────────────────
 # Preise in USD je 1 Mio. Tokens (nur für die Kostenschätzung in /usage und der Web-App).
 # Die beiden Modelle unten sind schon eingebaut; Einträge hier überschreiben oder ergänzen sie.
 # Standardpreis; Batch = Standardpreis × batch_discount. Werte: Google-Preisseite, Stand
 # 2026-12-09 – für gemini-3.8-flash gilt ab 01.01.2027 der doppelte Preis (hier bereits
 # eingetragen; bis Ende 2026 sind die echten Kosten halb so hoch).
+# Diese Blöcke müssen am Dateiende stehen: Alles nach einer [Sektion] gehört zu ihr.
 [ai.prices."gemini-3.8-flash"]
 input_per_mtok_usd = 1.50
 output_per_mtok_usd = 7.50
@@ -78,20 +110,3 @@ batch_discount = 0.5
 input_per_mtok_usd = 0.30
 output_per_mtok_usd = 2.50
 batch_discount = 0.5
-
-[web]
-# Hinter `tailscale serve` an 127.0.0.1 binden (siehe README).
-bind = "127.0.0.1"
-port = 8470
-username = "admin"
-# Erzeugen mit: stashbot hash-password
-password_hash = ""
-# Nur für lokale Tests ohne HTTPS auf false setzen.
-secure_cookies = true
-session_idle_days = 7
-# Öffentliche Adresse(n) der Web-App für den CSRF-Origin-Check,
-# z. B. ["https://stashbot.tail1234.ts.net"].
-allowed_origins = []
-
-[logging]
-level = "INFO"
