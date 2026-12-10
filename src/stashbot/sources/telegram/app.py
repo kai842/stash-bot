@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from telegram import BotCommand, Message, Update
+from telegram.error import Conflict
 from telegram.ext import (
     Application,
     ApplicationHandlerStop,
@@ -34,9 +35,13 @@ from stashbot.core.paths import ensure_data_dirs
 from stashbot.core.registry import build_modules, core_db_migrations
 from stashbot.core.scheduler import JobRunner, JobRunStore
 from stashbot.sources.telegram.messenger import TelegramMessenger
+from stashbot.sources.telegram.singleton import start_refusal, under_systemd
 from stashbot.sources.telegram.source import AlbumCollector, message_to_item
 
 log = logging.getLogger(__name__)
+
+# How often the service repeats the "second bot instance" warning while the conflict lasts.
+CONFLICT_LOG_INTERVAL = timedelta(minutes=5)
 
 CATCH_UP_DELAY = timedelta(seconds=30)
 UNSUPPORTED_TEXT = (
@@ -62,8 +67,13 @@ def parse_command(text: str) -> tuple[str, str] | None:
 class BotRuntime:
     """Everything the PTB handlers need; created in ``post_init``."""
 
-    def __init__(self, settings: Settings, clock: Clock | None = None) -> None:
+    def __init__(
+        self, settings: Settings, clock: Clock | None = None, *, is_service: bool = False
+    ) -> None:
         self.settings = settings
+        self.is_service = is_service
+        self.conflict_exit = False
+        self._last_conflict_log: datetime | None = None
         self.clock = clock or SystemClock()
         self.access = AccessControl(settings.telegram.allowed_chat_ids)
         self.db: Database | None = None
@@ -182,7 +192,32 @@ class BotRuntime:
         )
 
     async def on_error(self, update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if isinstance(context.error, Conflict):
+            self.handle_conflict(context.application)
+            return
         log.error("Unbehandelter Fehler im Bot", exc_info=context.error)
+
+    def handle_conflict(self, app: Any) -> None:
+        """Another process polls the same token: a manual run yields, the service stays."""
+        if not self.is_service:
+            if not self.conflict_exit:
+                log.error(
+                    "Ein anderer Prozess nutzt denselben Bot-Token (läuft der Dienst "
+                    "stashbot-bot?). Dieser Bot beendet sich."
+                )
+            self.conflict_exit = True
+            app.stop_running()
+            return
+        now = self.clock.now()
+        if (
+            self._last_conflict_log is None
+            or now - self._last_conflict_log >= CONFLICT_LOG_INTERVAL
+        ):
+            self._last_conflict_log = now
+            log.error(
+                "Ein zweiter Prozess nutzt denselben Bot-Token – Nachrichten können dort landen. "
+                "Den manuell gestarteten Bot (z. B. in ~/stash-bot) beenden."
+            )
 
     # --- jobs ----------------------------------------------------------------------------------
 
@@ -222,7 +257,11 @@ class BotRuntime:
             )
 
 
-def run_bot(settings: Settings) -> int:
+def run_bot(settings: Settings, *, force: bool = False) -> int:
+    refusal = start_refusal(force=force)
+    if refusal is not None:
+        log.error(refusal)
+        return 3
     token = settings.telegram.bot_token
     if token is None:
         log.error("[telegram] bot_token fehlt")
@@ -230,7 +269,7 @@ def run_bot(settings: Settings) -> int:
     if not settings.telegram.allowed_chat_ids:
         log.error("[telegram] allowed_chat_ids ist leer – niemand dürfte den Bot benutzen")
         return 2
-    runtime = BotRuntime(settings)
+    runtime = BotRuntime(settings, is_service=under_systemd())
     app = (
         Application.builder()
         .token(token.get_secret_value())
@@ -240,4 +279,4 @@ def run_bot(settings: Settings) -> int:
     )
     # Pending updates are NOT dropped: photos sent while the server was down still count.
     app.run_polling(allowed_updates=["message", "callback_query"])
-    return 0
+    return 4 if runtime.conflict_exit else 0

@@ -34,7 +34,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", help="Pfad zur config.toml (Standard: $STASHBOT_CONFIG)")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("bot", help="Telegram-Bot starten")
+    bot = sub.add_parser("bot", help="Telegram-Bot starten")
+    bot.add_argument(
+        "--force",
+        action="store_true",
+        help="auch starten, wenn der Dienst stashbot-bot läuft (nur mit eigenem Test-Bot-Token)",
+    )
     sub.add_parser("web", help="Web-App starten")
     for factory in available_modules().values():
         factory().register_cli(sub)
@@ -152,7 +157,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         case "bot":
             from stashbot.sources.telegram.app import run_bot
 
-            return run_bot(settings)
+            return run_bot(settings, force=args.force)
         case "vault":
             from stashbot.modules.vault.cli import run_command
 

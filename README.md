@@ -26,7 +26,7 @@ für Mitwirkende in [AGENTS.md](AGENTS.md).
 5. [Installation auf dem Server](#5-installation-auf-dem-server)
 6. [Tailscale und Web-App](#6-tailscale-und-web-app)
 7. [Benutzung](#7-benutzung)
-8. [Updates](#8-updates)
+8. [Updates, Konfiguration und Secrets](#8-updates-konfiguration-und-secrets)
 9. [Backup und Wiederherstellung](#9-backup-und-wiederherstellung)
 10. [Grenzen des Vaults](#10-grenzen-des-vaults)
 11. [Kommandozeile](#11-kommandozeile)
@@ -293,7 +293,7 @@ du bekommst eine Meldung. Sie wird nie an Finance weitergereicht.
 
 ---
 
-## 8. Updates
+## 8. Updates, Konfiguration und Secrets
 
 ```bash
 cd ~/stash-bot
@@ -310,6 +310,65 @@ Ablauf:
 
 Schlägt das Backup fehl, bleiben die Dienste gestoppt und der Grund steht im Log
 (`journalctl -u stashbot-backup`).
+
+### 8.1 Konfiguration ändern
+
+`~/stash-bot/config.toml` ist die Vorlage für den Server: `update.sh --config` kopiert sie nach
+`/opt/stashbot/config.toml` (`root:stashbot`, 0640). Ändere nie die Datei unter `/opt` direkt,
+das nächste `--config` würde sie überschreiben.
+
+```bash
+cd ~/stash-bot
+nano config.toml                     # Wert ändern
+.venv/bin/stashbot check-config      # Tippfehler und fehlende Werte finden
+sudo bash deploy/update.sh --config  # Backup, Config kopieren, Dienste neu starten
+```
+
+Danach im Bot `/analyze now` schicken: So siehst du sofort, ob Key und Modell funktionieren.
+
+### 8.2 Gemini-Modell wechseln
+
+1. In Teil 2 `ai.model` ändern, z. B. `ai.model = "gemini-3.5-flash-lite"`.
+2. Das Modell muss die **Gemini Batch API** unterstützen (Google-Modellseite prüfen). Andere
+   Anbieter gehen nicht (Abschnitt 3).
+3. Preise sind nur für `gemini-3.8-flash` und `gemini-3.5-flash-lite` eingebaut. Für jedes andere
+   Modell einen Preisblock am **Dateiende** ergänzen, sonst zeigt `/usage` keine Kosten:
+   ```toml
+   [ai.prices."gemini-neues-modell"]
+   input_per_mtok_usd = 0.50
+   output_per_mtok_usd = 3.00
+   batch_discount = 0.5
+   ```
+4. Wie in 8.1 übernehmen. Ein schon laufender Batch wird mit dem alten Modell fertig, die
+   nächste Analyse nutzt das neue.
+
+### 8.3 Secrets wechseln
+
+| Secret | So wechselst du es |
+|---|---|
+| **Gemini-Key** | Neuen Key in AI Studio anlegen (Projekt **mit** Abrechnung), `ai.api_key` ändern, wie in 8.1 übernehmen. Erst **danach** den alten Key in AI Studio löschen, sonst schlägt ein laufender Batch fehl (der Fallback holt das am nächsten Tag nach). |
+| **Bot-Token** | Bei @BotFather `/revoke` → Bot wählen → neuer Token. Der alte gilt sofort nicht mehr, der Bot ist bis zum Übernehmen offline. `telegram.bot_token` ändern, wie in 8.1 übernehmen. Chat-ID und Verlauf bleiben gleich. |
+| **Web-Passwort** | `.venv/bin/stashbot hash-password` → neuen Hash in `web.password_hash` (in `'…'`), wie in 8.1 übernehmen. Bestehende Anmeldungen bleiben gültig, bis sie ablaufen oder du dich abmeldest. |
+| **Vault-Passphrase** | `sudo stashbot-admin vault passwd` (alte Passphrase nötig). Keine Config-Änderung, kein Neustart. Inhalte werden nicht neu verschlüsselt, nur der Schlüssel. |
+| **Vault-Passphrase vergessen** | `sudo stashbot-admin vault recover` mit dem Recovery-Key, dann neue Passphrase setzen. |
+
+Wurde ein Secret möglicherweise bekannt (z. B. versehentlich geteilt), wechsle es sofort. Die
+alte `config.toml` steckt auch in den lokalen Backups der letzten 14 Tage.
+
+### 8.4 Nur ein Bot pro Token
+
+Telegram liefert jede Nachricht nur an **einen** abrufenden Prozess. Läuft neben dem Dienst ein
+zweiter Bot mit demselben Token (z. B. `.venv/bin/stashbot bot` in `~/stash-bot`), landen
+Nachrichten zufällig bei einem der beiden – beim zweiten in einem anderen Datenordner, also nicht
+in Web-App und Backup. StashBot schützt sich zweifach:
+
+- `stashbot bot` startet nicht, solange der Dienst `stashbot-bot` läuft (Exit-Code 3).
+- Bemerkt ein manuell gestarteter Bot trotzdem einen zweiten Abrufer, beendet er sich sofort
+  (Exit-Code 4). Der Dienst läuft weiter und meldet den Konflikt alle 5 Minuten im Log.
+
+Zum Entwickeln einen **eigenen Test-Bot** bei @BotFather anlegen und mit `--force` starten. Dann
+aber eine eigene Test-Config benutzen (`--config test.toml`), nicht `config.toml`: sonst kopiert
+das nächste `update.sh --config` den Test-Token auf den Server.
 
 ---
 
@@ -443,6 +502,7 @@ Die Logs enthalten keine Inhalte, keine Secrets und beim Vault nur Item-IDs.
 | Problem | Lösung |
 |---|---|
 | Bot antwortet nicht | `journalctl -u stashbot-bot -n 50`. Steht dort „Nachricht aus nicht freigeschaltetem Chat 123 ignoriert“, fehlt die ID in `allowed_chat_ids` |
+| Log: „Ein zweiter Prozess nutzt denselben Bot-Token“ | Ein manuell gestarteter Bot läuft neben dem Dienst; beenden (Abschnitt 8.4) |
 | „Ungültiger Ursprung“ beim Speichern in der Web-App | `allowed_origins` fehlt oder stimmt nicht (Abschnitt 6.2) |
 | Web-App nicht erreichbar | `systemctl status stashbot-web`, `curl http://127.0.0.1:8470/healthz`, `tailscale serve status`, Tailscale auf dem Handy aktiv? |
 | „Vault noch nicht eingerichtet“ | `sudo stashbot-admin vault init` |

@@ -1,5 +1,6 @@
 # Local configuration & runtime data (secrets, vault, receipts)
 config.toml
+test.toml
 /data/
 
 # Python
