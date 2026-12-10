@@ -172,6 +172,15 @@ async def test_mail_becomes_picker_card_and_receipt(env: Env) -> None:
     assert row["raw_stored"] == 0
 
 
+async def test_automatic_forward_becomes_a_card(env: Env) -> None:
+    env.server.deliver(fixture("gmail_autoforward.eml"))
+    await env.poller.poll()
+    (card,) = env.cards
+    assert card.startswith("📧 Ihre Rechnung 2026-1187 – wohin damit?")
+    assert "von rechnung@moebel-shop.example · 1 PDF" in card
+    assert env.notices == [] and env.server.count(DONE) == 1
+
+
 async def test_text_mail_stores_no_raw_file(env: Env) -> None:
     env.server.deliver(fixture("html_only.eml"))
     await env.poller.poll()

@@ -81,7 +81,8 @@ async def test_mailbox_test_creates_folders_and_shows_authserv_id() -> None:
     assert DONE in server.folders and REJECTED in server.folders
     assert "Mails in INBOX: 1" in lines[2]
     assert lines[3] == "authserv-id der neuesten Mail: mx.google.com"
-    assert len(lines) == 4
+    assert lines[4] == "Neueste Mail: würde angenommen"
+    assert len(lines) == 5
     assert server.count("INBOX") == 1  # nothing processed or moved
 
 
@@ -89,7 +90,18 @@ async def test_mailbox_test_warns_about_a_wrong_authserv_id() -> None:
     server = FakeServer()
     server.deliver((FIXTURES / "gmail_forward.eml").read_bytes())
     lines = await mailbox_test(settings(trusted_authserv_id="mx.posteo.de"), FakeClient(server))
-    assert "kommt dort nicht vor" in lines[-1]
+    assert "kommt dort nicht vor" in lines[-2]
+    assert lines[-1] == "Neueste Mail: würde abgelehnt: Authentifizierung fehlt"
+
+
+async def test_mailbox_test_recognises_an_automatic_forward() -> None:
+    server = FakeServer()
+    server.deliver((FIXTURES / "gmail_autoforward.eml").read_bytes())
+    lines = await mailbox_test(settings(), FakeClient(server))
+    assert lines[-1] == "Neueste Mail: würde angenommen (automatisch weitergeleitet von dir)"
+    other = settings(allowed_senders=["someone@example.org"])
+    lines = await mailbox_test(other, FakeClient(server))
+    assert lines[-1] == "Neueste Mail: würde abgelehnt: Absender nicht erlaubt"
 
 
 def write_config(tmp_path: Path, text: str) -> Path:

@@ -274,6 +274,44 @@ def main() -> None:
         "Content-Transfer-Encoding: base64\r\n\r\n" + b64(b"PK\x03\x04docx") + "\r\n"
         "--m--\r\n",
     )
+    # 10. automatic Gmail forward (filter): From stays the shop, the envelope sender is Anna's
+    #     address with a +caf_ tag, verified by SPF on the bot's own server
+    autoforward_auth = (
+        "Authentication-Results: mx.google.com;\r\n"
+        "       dkim=pass header.i=@moebel-shop.example header.s=s1 header.b=Qw3;\r\n"
+        "       arc=pass (i=1 spf=pass spfdomain=moebel-shop.example dkim=pass"
+        " dkdomain=moebel-shop.example dmarc=pass fromdomain=moebel-shop.example);\r\n"
+        "       spf=pass (google.com: domain of"
+        " anna.beispiel+caf_=stashbot.belege=gmail.com@gmail.com designates 209.85.220.41 as"
+        " permitted sender)"
+        ' smtp.mailfrom="anna.beispiel+caf_=stashbot.belege=gmail.com@gmail.com";\r\n'
+        "       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE)"
+        " header.from=moebel-shop.example\r\n"
+    )
+    autoforward_head = (
+        HEAD
+        + "Return-Path: <anna.beispiel+caf_=stashbot.belege=gmail.com@gmail.com>\r\n"
+        + autoforward_auth
+        + "X-Forwarded-To: stashbot.belege@gmail.com\r\n"
+        "X-Forwarded-For: anna.beispiel@gmail.com stashbot.belege@gmail.com\r\n"
+        "From: =?UTF-8?Q?M=C3=B6bel-Shop?= <rechnung@moebel-shop.example>\r\n"
+        "To: anna.beispiel@gmail.com\r\n"
+        "Subject: Ihre Rechnung 2026-1187\r\n"
+        "Message-ID: <rechnung-1187@moebel-shop.example>\r\n"
+        "MIME-Version: 1.0\r\n"
+        'Content-Type: multipart/mixed; boundary="m"\r\n'
+    )
+    mail(
+        "gmail_autoforward.eml",
+        autoforward_head,
+        "--m\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+        "Vielen Dank für Ihren Einkauf. Anbei Ihre Rechnung.\r\n"
+        "--m\r\n"
+        'Content-Type: application/pdf; name="Rechnung_2026-1187.pdf"\r\n'
+        "Content-Transfer-Encoding: base64\r\n\r\n" + b64(pdf("Rechnung 1187")) + "\r\n"
+        "--m--\r\n",
+    )
 
 
 if __name__ == "__main__":

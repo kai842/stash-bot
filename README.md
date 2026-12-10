@@ -398,7 +398,8 @@ bei einem Foto: Analyse um 06:00 (oder `/analyze now`), Review, Buchung erst nac
   Endung.
 - **Wer einliefern darf:** Nur Adressen aus `email.allowed_senders`, und nur wenn der
   Mail-Server des Postfachs die Herkunft bestätigt hat (DKIM/DMARC, Header
-  `Authentication-Results`). Ein gefälschter Absender reicht nicht. Abgelehnte Mails kommen in den
+  `Authentication-Results`). Ein gefälschter Absender reicht nicht. Automatisch weitergeleitete
+  Mails zählen als deine, wenn der Server das bestätigt (siehe unten). Abgelehnte Mails kommen in den
   Ordner `StashBot/Abgelehnt`, und du bekommst eine kurze Meldung („📧 Mail von … abgelehnt:
   Absender nicht erlaubt“).
 - **Private-Modus:** gilt nicht für Mails. Auch während `/private` fragt der Bot „wohin damit?“,
@@ -431,13 +432,19 @@ bei einem Foto: Analyse um 06:00 (oder `/analyze now`), Review, Buchung erst nac
 Andere Anbieter (mailbox.org, Posteo, GMX …) gehen genauso: `email.imap_host` und
 `email.trusted_authserv_id` anpassen. Den richtigen Wert für Letzteres zeigt `email test`.
 
-**Automatisch weiterleiten (optional):** Eine Weiterleitungsregel im Haupt-Postfach (z. B. Gmail-
-Filter „von rechnung@shop.de → weiterleiten“) behält den **ursprünglichen Absender**. Darum muss
-dann die Adresse des Shops in `email.allowed_senders` stehen, nicht deine. Beim Einrichten der
-Weiterleitung schickt Gmail einen Bestätigungscode an die Bot-Adresse; diese Mail lehnt der Bot ab.
-Du findest sie im Webmail des Bot-Kontos im Ordner `StashBot/Abgelehnt`. Das klappt nur bei
-Absendern, die ihre Mails mit DKIM signieren (große Shops und Versorger tun das); sonst lehnt der
-Bot ab, und du leitest diese Mails von Hand weiter.
+**Automatisch weiterleiten (optional, Gmail):** Eine Weiterleitungsregel im Haupt-Postfach
+(Gmail → Einstellungen → „Weiterleitung und POP/IMAP“ bzw. ein Filter „weiterleiten an“)
+funktioniert ohne weitere Einträge. Im Feld „Von“ steht dann zwar der Shop, aber der Mail-Server
+des Bot-Postfachs bestätigt per SPF, dass die Mail aus deinem Konto weitergeleitet wurde
+(technischer Absender `du+caf_=…@gmail.com`). Deine eigene Adresse in `email.allowed_senders`
+reicht deshalb. Zusätzlich muss die Signatur des Shops (DKIM/DMARC) gültig sein; das haben
+praktisch alle Shops und Versorger. `sudo stashbot-admin email test` zeigt bei der neuesten Mail
+„würde angenommen (automatisch weitergeleitet von dir)“.
+
+Beim Einrichten der Weiterleitung schickt Gmail einen Bestätigungscode an die Bot-Adresse. Diese
+Mail lehnt der Bot ab (du bekommst eine Meldung); du findest sie im Webmail des Bot-Kontos im
+Ordner `StashBot/Abgelehnt`. Andere Anbieter schreiben den technischen Absender beim Weiterleiten
+anders um; dort Mails von Hand weiterleiten oder die Adresse des Absenders in die Liste aufnehmen.
 
 **Grenzen:** Ein Postfach, Mails bis `email.max_mail_mb` (25 MB), bis zu 5 Minuten Verzögerung,
 höchstens 20 Mails pro Abruf. Mail-Inhalte stehen nie im Log, nur interne Nummern.
@@ -710,7 +717,7 @@ Die Logs enthalten keine Inhalte, keine Secrets und beim Vault nur Item-IDs.
 | `calendar auth`: „kein Refresh-Token“ | Unter myaccount.google.com/permissions „StashBot“ entfernen und erneut anmelden |
 | Anmeldung läuft nach 7 Tagen ab | Die App steht in der Cloud Console noch auf „Test“: auf „In Produktion“ stellen, neu anmelden |
 | Mails kommen nicht an | `sudo stashbot-admin email test`. „Anmeldung abgelehnt“ → App-Passwort neu erstellen und eintragen. `check-config` zeigt fehlende Werte |
-| Jede Mail wird abgelehnt: „Absender nicht erlaubt“ | Die Absender-Adresse fehlt in `email.allowed_senders`; bei automatischer Weiterleitung ist das die Adresse des Shops |
+| Jede Mail wird abgelehnt: „Absender nicht erlaubt“ | Deine Adresse fehlt in `email.allowed_senders`. Bei automatischer Weiterleitung außerhalb von Gmail: von Hand weiterleiten oder die Adresse des Absenders eintragen |
 | Jede Mail wird abgelehnt: „Authentifizierung fehlt“ | `email.trusted_authserv_id` passt nicht zum Anbieter; `email test` zeigt den richtigen Wert |
 | Passphrase vergessen | `sudo stashbot-admin vault recover` mit dem Recovery-Key |
 

@@ -4,6 +4,12 @@
 server: the **topmost** ``Authentication-Results`` header whose authserv-id is the trusted one
 (e.g. ``mx.google.com``). Headers further down may come from the sender and are ignored.
 Required: ``dmarc=pass`` or ``dkim=pass`` with a signing domain aligned to the sender's domain.
+
+Automatic forwarding (e.g. a Gmail filter) keeps the shop in ``From:``. Such a mail is accepted
+too if our server confirms that *you* forwarded it – ``spf=pass`` for an envelope sender
+(``smtp.mailfrom``, Gmail: ``you+caf_=bot=gmail.com@gmail.com``) that is on the list once the
+``+tag`` is removed – and the original sender's DKIM/DMARC passes, so the content is genuine.
+Headers like ``X-Forwarded-For`` are written by the sender and never count.
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ class AuthenticationResults:
 class Verdict:
     ok: bool
     reason: RejectReason | None = None
+    forwarded: bool = False  # accepted as forwarded by an allowed sender (envelope check)
 
     @property
     def text(self) -> str:
@@ -122,6 +129,25 @@ def authenticated(results: AuthenticationResults, sender: str) -> bool:
     return False
 
 
+def strip_tag(address: str) -> str:
+    """``anna+caf_=bot=gmail.com@gmail.com`` → ``anna@gmail.com`` (lowercase)."""
+    local, at, domain = address.strip().strip("<>").lower().rpartition("@")
+    if not at:
+        return address.strip().lower()
+    return f"{local.split('+', 1)[0]}@{domain}"
+
+
+def forwarded_by(results: AuthenticationResults, allowed: Iterable[str]) -> bool:
+    """Our server saw an SPF-verified envelope sender that is on the list."""
+    wanted = set(allowed)
+    for r in results.results:
+        if r.method == "spf" and r.result == "pass":
+            mail_from = r.props.get("smtp.mailfrom", "")
+            if "@" in mail_from and strip_tag(mail_from) in wanted:
+                return True
+    return False
+
+
 def trusted_results(headers: Sequence[str], authserv_id: str) -> AuthenticationResults | None:
     """The topmost header of our own receiving server; anything below it is ignored."""
     wanted = authserv_id.strip().lower()
@@ -143,13 +169,19 @@ def check_sender(
     if not sender:
         return Verdict(False, "no_sender")
     allowed = {a.strip().lower() for a in allowed_senders if a.strip()}
-    if sender.strip().lower() not in allowed:
-        return Verdict(False, "sender_not_allowed")
-    if not require_auth:
+    direct = sender.strip().lower() in allowed
+    if direct and not require_auth:
         return Verdict(True)
-    results = trusted_results(auth_headers, trusted_authserv_id)
-    if results is None:
-        return Verdict(False, "no_auth_results")
+    results = trusted_results(auth_headers, trusted_authserv_id) if require_auth else None
+    if direct:
+        if results is None:
+            return Verdict(False, "no_auth_results")
+        if not authenticated(results, sender):
+            return Verdict(False, "auth_failed")
+        return Verdict(True)
+    # Not on the list: only an automatic forward by an allowed sender (needs require_auth).
+    if results is None or not forwarded_by(results, allowed):
+        return Verdict(False, "sender_not_allowed")
     if not authenticated(results, sender):
         return Verdict(False, "auth_failed")
-    return Verdict(True)
+    return Verdict(True, forwarded=True)

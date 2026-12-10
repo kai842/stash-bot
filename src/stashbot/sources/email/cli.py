@@ -12,7 +12,7 @@ import asyncio
 from collections.abc import Sequence
 
 from stashbot.config import Settings
-from stashbot.sources.email.auth import parse_authentication_results
+from stashbot.sources.email.auth import check_sender, parse_authentication_results
 from stashbot.sources.email.mailbox import MailboxAuthError, MailboxClient, MailboxError
 from stashbot.sources.email.parse import parse_mail
 
@@ -103,7 +103,8 @@ async def mailbox_test(settings: Settings, client: MailboxClient) -> list[str]:
         if mails:
             newest = mails[-1]
             if newest.size <= email.max_mail_mb * 1024 * 1024:
-                headers = parse_mail(await box.fetch(newest.uid)).auth_results
+                mail = parse_mail(await box.fetch(newest.uid))
+                headers = mail.auth_results
                 ids = authserv_ids(headers)
                 lines.append(
                     "authserv-id der neuesten Mail: " + (", ".join(ids) if ids else "keine")
@@ -113,6 +114,20 @@ async def mailbox_test(settings: Settings, client: MailboxClient) -> list[str]:
                         f"Hinweis: email.trusted_authserv_id = {email.trusted_authserv_id!r} "
                         "kommt dort nicht vor – passt der Wert zu deinem Anbieter?"
                     )
+                verdict = check_sender(
+                    mail.sender,
+                    headers,
+                    allowed_senders=email.allowed_senders,
+                    trusted_authserv_id=email.trusted_authserv_id,
+                    require_auth=email.require_auth,
+                )
+                if verdict.forwarded:
+                    result = "würde angenommen (automatisch weitergeleitet von dir)"
+                elif verdict.ok:
+                    result = "würde angenommen"
+                else:
+                    result = f"würde abgelehnt: {verdict.text}"
+                lines.append(f"Neueste Mail: {result}")
     return lines
 
 

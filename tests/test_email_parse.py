@@ -20,6 +20,7 @@ from stashbot.sources.email.auth import (
     aligned,
     check_sender,
     parse_authentication_results,
+    strip_tag,
     trusted_results,
 )
 from stashbot.sources.email.parse import (
@@ -175,6 +176,62 @@ def test_genuine_forwards_pass() -> None:
 def test_sender_not_on_the_list() -> None:
     assert verdict("gmail_forward.eml", allowed=("someone@gmail.com",)) == "sender_not_allowed"
     assert verdict("gmail_forward.eml", allowed=()) == "sender_not_allowed"
+
+
+def test_automatic_forward_by_an_allowed_sender_passes() -> None:
+    mail = load("gmail_autoforward.eml")
+    assert mail.sender == "rechnung@moebel-shop.example"
+    args = {"allowed_senders": [ANNA], "trusted_authserv_id": "mx.google.com"}
+    result = check_sender(mail.sender, mail.auth_results, **args)
+    assert result.ok and result.forwarded
+    direct = check_sender(ANNA, load("gmail_forward.eml").auth_results, **args)
+    assert direct.ok and not direct.forwarded
+
+
+def test_automatic_forward_needs_verified_envelope_and_genuine_content() -> None:
+    shop = "rechnung@moebel-shop.example"
+    args = {"allowed_senders": [ANNA], "trusted_authserv_id": "mx.google.com"}
+    good_dkim = (
+        "dkim=pass header.i=@moebel-shop.example; dmarc=pass header.from=moebel-shop.example"
+    )
+
+    def check(spf: str, dkim: str = good_dkim, **kw: object) -> str:
+        headers = (f"mx.google.com; {spf}; {dkim}",)
+        result = check_sender(shop, headers, **{**args, **kw})  # type: ignore[arg-type]
+        return "ok" if result.ok else str(result.reason)
+
+    assert check("spf=pass smtp.mailfrom=anna.beispiel+caf_=x=gmail.com@gmail.com") == "ok"
+    assert check("spf=pass smtp.mailfrom=anna.beispiel@gmail.com") == "ok"
+    # envelope of someone else, SPF not passed, or no envelope at all
+    assert check("spf=pass smtp.mailfrom=mallory@gmail.com") == "sender_not_allowed"
+    assert check("spf=softfail smtp.mailfrom=anna.beispiel@gmail.com") == "sender_not_allowed"
+    assert check("spf=pass smtp.mailfrom=gmail.com") == "sender_not_allowed"
+    # forwarded by Anna, but the shop's signature is broken → content not genuine
+    assert (
+        check("spf=pass smtp.mailfrom=anna.beispiel@gmail.com", "dkim=fail; dmarc=fail")
+        == "auth_failed"
+    )
+    # without the auth check there is no proof of forwarding
+    assert (
+        check("spf=pass smtp.mailfrom=anna.beispiel@gmail.com", require_auth=False)
+        == "sender_not_allowed"
+    )
+
+
+def test_forwarded_for_header_alone_does_not_count() -> None:
+    raw = (FIXTURES / "gmail_autoforward.eml").read_bytes()
+    forged = raw.replace(b'smtp.mailfrom="anna.beispiel+caf_', b'smtp.mailfrom="mallory+caf_')
+    assert forged != raw
+    mail = parse_mail(forged)
+    result = check_sender(
+        mail.sender, mail.auth_results, allowed_senders=[ANNA], trusted_authserv_id="mx.google.com"
+    )
+    assert result.reason == "sender_not_allowed"
+
+
+def test_strip_tag() -> None:
+    assert strip_tag("Anna.Beispiel+caf_=bot=gmail.com@GMail.com") == "anna.beispiel@gmail.com"
+    assert strip_tag("<anna@x.de>") == "anna@x.de"
 
 
 def test_forged_sender_rejected() -> None:

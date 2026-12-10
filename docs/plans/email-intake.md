@@ -242,16 +242,23 @@ email.notify_chat_id = 0       # 0 = erste allowed_chat_id
   - `stashbot email test`: Anmeldung, Ordner anlegen, Mails im Posteingang zählen und die
     authserv-ids der neuesten Mail zeigen (Warnung, wenn `trusted_authserv_id` nicht dabei ist).
     Das löst den offenen Punkt §6 „authserv-id aus einer echten Mail ablesen“.
-  - **Korrektur der Annahme „Weiterleitungsregel optional“:** Eine automatische Weiterleitung
-    (Gmail-Filter) behält den ursprünglichen Absender. Sie funktioniert nur, wenn die Adresse des
-    Shops in `allowed_senders` steht und der Shop per DKIM signiert. Das steht so im README; der
-    Bestätigungscode von Gmail landet im Ordner „Abgelehnt“.
+  - **Automatische Weiterleitung (nach Rückfrage am 2026-12-10 ergänzt):** Ein Gmail-Filter
+    behält den Shop in `From:`. `check_sender` nimmt solche Mails trotzdem an, wenn der
+    vertrauenswürdige `Authentication-Results`-Header `spf=pass` für einen `smtp.mailfrom`
+    zeigt, der ohne `+tag` in `allowed_senders` steht (Gmail: `du+caf_=bot=gmail.com@gmail.com`),
+    **und** DKIM/DMARC des Shops passt (Inhalt echt). `Verdict.forwarded` markiert den Fall;
+    `email test` zeigt ihn an. `X-Forwarded-For` zählt nie (schreibt der Absender selbst).
+    Restrisiko: Die SPF-Freigabe von gmail.com umfasst alle Google-Server; über Googles
+    Workspace-Relay ließ sich früher ein fremder Envelope-Sender vortäuschen. Folge wäre nur eine
+    falsche Auswahl-Karte – ohne Bestätigung wird nichts gebucht. Bei der Probe (EM5) mit einer
+    echten weitergeleiteten Mail prüfen. Gmails Bestätigungscode-Mail landet in „Abgelehnt“.
   - Gmail (Stand 2026-12): IMAP ist immer an, App-Passwörter gibt es für private Konten mit
     2-Schritt-Bestätigung weiterhin (Google rät davon ab; fallen sie weg, geht ein anderer
     Anbieter mit IMAP-Passwort, z. B. mailbox.org oder Posteo).
   - AGENTS.md Regel 14, PLAN.md §2/§3.2/§14, README „E-Mail-Eingang“, Beispiel-Config.
 - [ ] **EM5 – Probe am Server:** Testmail weiterleiten → Karte → `/analyze now` → Review → Buchung;
-  gefälschte Mail (anderer Absender) → abgelehnt.
+  gefälschte Mail (anderer Absender) → abgelehnt; automatisch weitergeleitete Mail (Gmail-Filter)
+  → `email test` zeigt „automatisch weitergeleitet von dir“, Karte kommt.
 
 ## 5. Tests (zusätzlich zu den Fixtures)
 

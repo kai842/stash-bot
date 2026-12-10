@@ -1,0 +1,28 @@
+Delivered-To: stashbot.belege@gmail.com
+Received: by 2002:a05:6a10:1234 with SMTP id abc; Thu, 10 Dec 2026 09:12:01 -0800 (PST)
+Return-Path: <anna.beispiel+caf_=stashbot.belege=gmail.com@gmail.com>
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@moebel-shop.example header.s=s1 header.b=Qw3;
+       arc=pass (i=1 spf=pass spfdomain=moebel-shop.example dkim=pass dkdomain=moebel-shop.example dmarc=pass fromdomain=moebel-shop.example);
+       spf=pass (google.com: domain of anna.beispiel+caf_=stashbot.belege=gmail.com@gmail.com designates 209.85.220.41 as permitted sender) smtp.mailfrom="anna.beispiel+caf_=stashbot.belege=gmail.com@gmail.com";
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=moebel-shop.example
+X-Forwarded-To: stashbot.belege@gmail.com
+X-Forwarded-For: anna.beispiel@gmail.com stashbot.belege@gmail.com
+From: =?UTF-8?Q?M=C3=B6bel-Shop?= <rechnung@moebel-shop.example>
+To: anna.beispiel@gmail.com
+Subject: Ihre Rechnung 2026-1187
+Message-ID: <rechnung-1187@moebel-shop.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="m"
+
+--m
+Content-Type: text/plain; charset=utf-8
+
+Vielen Dank für Ihren Einkauf. Anbei Ihre Rechnung.
+--m
+Content-Type: application/pdf; name="Rechnung_2026-1187.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKJSBSZWNobnVuZyAx
+MTg3CnRyYWlsZXIKJSVFT0YK
+--m--

@@ -1065,7 +1065,10 @@ Details, Entscheidungen E-M1–E-M6 und Umsetzungsnotizen: `docs/plans/email-int
   180 Tagen vergessen).
 - **Absender:** `email.allowed_senders` **und** der oberste `Authentication-Results`-Header des
   eigenen Servers (`email.trusted_authserv_id`) mit `dmarc=pass` oder ausgerichtetem
-  `dkim=pass`. Abgelehnte Mails → Ordner `StashBot/Abgelehnt` und eine Meldung ohne Inhalt.
+  `dkim=pass`. Automatische Weiterleitung (Gmail-Filter, `From:` = Shop): angenommen, wenn
+  derselbe Header `spf=pass` für einen `smtp.mailfrom` auf der Liste zeigt (`+tag` entfernt) und
+  die Signatur des Shops gültig ist. Abgelehnte Mails → Ordner `StashBot/Abgelehnt` und eine
+  Meldung ohne Inhalt.
 - **Routing:** immer Modus-Auswahl („📧 Betreff – wohin damit?“), nie Vault (AGENTS.md Regel 11
   und 14). Ein Anhang = ein Beleg; ohne Anhang ein Text-Beleg. Rohmail mit Anhängen bis zur
   Auswahl in `data/email/pending/<key>.eml` (0600), danach gelöscht.
