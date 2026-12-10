@@ -232,6 +232,12 @@ class CalEvent:
     warning: str | None
     review_round_id: int | None
     review_number: int | None
+    google_event_id: str | None = None
+    google_link: str | None = None
+    sync_attempts: int = 0
+    last_sync_error: str | None = None
+    synced_at: str | None = None
+    updated_at: str | None = None
 
     @property
     def all_day(self) -> bool:

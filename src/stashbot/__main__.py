@@ -4,6 +4,7 @@ Commands (milestone in brackets until implemented):
   bot              run the Telegram bot incl. scheduler
   web              run the web app (FastAPI/uvicorn)
   vault …          init | passwd | recover | list | export | delete | verify
+  calendar …       auth | test | status (Google Kalender)
   db migrate       create/upgrade the databases
   hash-password    create the Argon2id hash for web.password_hash
   check-config     validate config.toml and print a redacted summary
@@ -103,6 +104,10 @@ def _cmd_check_config(settings: Settings) -> int:
         f"  Web:           {settings.web.bind}:{settings.web.port}, "
         f"Passwort {'gesetzt' if settings.web.password_hash else 'FEHLT'}"
     )
+    if "calendar" in settings.modules.enabled:
+        from stashbot.modules.calendar.cli import status_text
+
+        print(f"  Google Kalender: {status_text(settings)}")
     if not settings.web.allowed_origins:
         print(
             "  Hinweis:       web.allowed_origins ist leer – hinter `tailscale serve` die "
@@ -162,6 +167,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             from stashbot.modules.vault.cli import run_command
 
             return run_command(args.handler, settings, args)
+        case "calendar":
+            from stashbot.modules.calendar.cli import run_command as run_calendar
+
+            return run_calendar(settings, args)
         case "web":
             return _cmd_web(settings)
     return 2  # pragma: no cover – argparse enforces a known command

@@ -339,8 +339,35 @@ Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbund
   - `🖼️ Quelle` schickt Foto/PDF bzw. den Text, gelöscht nach 10 min. Ein Eingang ohne offene
     Entwürfe wird beim nächsten Review bzw. in der Wartung `done`; seine Dateien werden gelöscht.
   - Übernommene Termine stehen auf `confirmed`; Google kommt mit K5 (`on_confirmed`-Hook).
-- [ ] **K5 – Google-Sync:** OAuth-CLI, Token-Refresh, Insert mit fester ID, 409-Handling,
+- [x] **K5 – Google-Sync:** OAuth-CLI, Token-Refresh, Insert mit fester ID, 409-Handling,
   Erinnerungen, Ganztag, Retry-Job, Rückgängig. Tests mit `httpx.MockTransport` (offline).
+  - Neu: `google.py` (REST über httpx, Token-Datei `data/calendar/google_token.json` 0600,
+    Tokens im Log-Filter), `sync.py` (`CalendarSync`, Event-Body, Backoff, Rückgängig),
+    `cli.py` (`stashbot calendar auth|test|status`); `check-config` zeigt den Google-Status.
+  - Ablauf: Bestätigen beantwortet erst den Tap, dann folgt sofort der Sync-Versuch. Danach
+    zeigt die Karte „✅ Im Kalender.“ mit `🔗 Öffnen` (URL-Button) und 24 h lang
+    `↩️ Rückgängig` (`cr:un`). Ein Termin, den Google schon gelöscht hat (404/410), gilt beim
+    Rückgängig als gelöscht.
+  - Fehler: Netz, 5xx, 429 und 403-Ratelimit führen zu `sync_failed`. Der Job `calendar.sync`
+    läuft alle 10 min, der Backoff pro Termin ist 10 min × 2^(n−1), höchstens 6 h. Nach dem
+    3. Fehlschlag kommt einmal ein Hinweis. Lehnt Google endgültig ab (z. B. 400), gibt es
+    keine automatischen Versuche mehr: Hinweis plus `🔁 Erneut versuchen` (`cr:rs`).
+  - Fehlender oder abgelaufener Zugang (kein Client, kein Token, `invalid_grant`): Der Termin
+    bleibt `confirmed` und zählt nicht als Fehlversuch. Es kommt **ein** Hinweis mit
+    `sudo stashbot-admin calendar auth`, danach gibt es bis zur Neuanmeldung keine Aufrufe
+    mehr. Nach `calendar auth` trägt der nächste Job-Lauf alles nach, ohne Neustart (der Bot
+    liest die Token-Datei bei jedem Aufruf).
+  - Anmeldung: Loopback auf `127.0.0.1:8765` (`--port`), PKCE (S256), `state`-Prüfung,
+    `access_type=offline` + `prompt=consent`. Ohne SSH-Tunnel kann man die Adresse aus der
+    Adresszeile des Browsers (Seite lädt nicht) ins Terminal einfügen.
+  - **Planänderung Testaufruf:** `calendarList.get` ist mit dem engen Scope
+    `calendar.events.owned` nicht erlaubt. Stattdessen `events.list` mit `maxResults=1` auf
+    `calendar_id`.
+  - Geprüft (Google-Doku, 2026-12): Der Loopback-Flow für Desktop-Apps wird weiter
+    unterstützt; `calendar.events.owned` deckt `events.insert/get/delete/list` ab; die Regeln
+    für eigene IDs (base32hex, 5–1024 Zeichen) gelten weiter. 409 bei einer bekannten ID und
+    die Grenze von 40320 min pro Erinnerung sind nicht ausdrücklich dokumentiert: Der Code
+    behandelt 409 als Erfolg per GET, die Grenze kommt aus der Config-Validierung.
 - [ ] **K6 – Betrieb & Doku:** Backup um `calendar/`, README (Einrichtung Google, Nutzung,
   Beispiele, Grenzen), PLAN.md-Abschnitt, Statusseite/`/usage` nach Modul.
 - [ ] **K7 – Probe am Server:** Foto mit drei Terminen, einer umkreist → nur einer im Review →

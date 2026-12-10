@@ -183,7 +183,7 @@ async def test_confirm_complete_event(env: Env) -> None:
     assert event.status == "confirmed"
     card = env.shown(await env.card_of(1))
     assert "Übernommen" in card.text and card.keyboard is None
-    assert "🎉 Termine erledigt – 1 übernommen" in env.messenger.sent[-1].text
+    assert any("🎉 Termine erledigt – 1 übernommen" in m.text for m in env.messenger.sent)
     assert await env.tap("ok", 1) == "Schon übernommen."
 
 
@@ -431,9 +431,14 @@ async def test_review_job_waits_for_running_batch(env: Env, db: Database) -> Non
     assert any(t.startswith("📅 <b>Termine</b>") for t in env.messenger.texts)
 
 
-async def test_nothing_reaches_google_yet(env: Env) -> None:
-    """K4 only confirms; the sync job and Google come with K5."""
+async def test_confirmed_waits_without_google(env: Env) -> None:
+    """No Google client configured: the event stays confirmed, one hint, no retries."""
     await env.analysed(COMPLETE)
     await env.tap("ok", 1)
-    assert not any(j.name == "calendar.sync" for j in env.dispatcher.jobs())
+    assert (await env.event(1)).status == "confirmed"
+    hints = [t for t in env.messenger.texts if "nicht eingerichtet" in t]
+    assert len(hints) == 1
+    (sync,) = [j for j in env.dispatcher.jobs() if j.name == "calendar.sync"]
+    await sync.run()
+    assert len([t for t in env.messenger.texts if "nicht eingerichtet" in t]) == 1
     assert (await env.event(1)).status == "confirmed"

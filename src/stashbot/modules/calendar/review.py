@@ -31,6 +31,7 @@ from stashbot.modules.calendar.correction import (
     draft,
     parse_correction,
 )
+from stashbot.modules.calendar.google import GoogleError
 from stashbot.modules.calendar.models import CalEvent
 from stashbot.modules.calendar.parse import (
     is_clear,
@@ -88,6 +89,7 @@ NO_AI = (
     "ein Datum bzw. eine Uhrzeit, z. B. <code>#T2 14:30</code>."
 )
 CONFIRMED = "✅ Übernommen."
+UNDO_EXPIRED = "Rückgängig geht nur 24 h lang – bitte im Google Kalender löschen."
 NOT_UNDERSTOOD = "⚠️ Das habe ich nicht verstanden – bitte anders formulieren oder die Buttons."
 
 
@@ -150,6 +152,10 @@ class CalendarReview:
             return text, review_cards.card_keyboard(event)
         if event.status == "deleted" and await self._round_open(event):
             return text, review_cards.deleted_keyboard(event)
+        if event.status == "synced":
+            return text, review_cards.synced_keyboard(event, undo=self._m.sync.can_undo(event))
+        if review_cards.rejected(event):
+            return text, review_cards.retry_keyboard(event)
         return text, []
 
     async def _round_open(self, event: CalEvent) -> bool:
@@ -262,6 +268,12 @@ class CalendarReview:
         if op == "src":
             await self._send_source(event, cal_event)
             return
+        if op == "un":
+            await self._undo(event, cal_event)
+            return
+        if op == "rs":
+            await self._retry(event, cal_event)
+            return
         if op == "und":
             restored = cal_event.status == "deleted" and await self._round_open(cal_event)
             if restored:
@@ -295,6 +307,36 @@ class CalendarReview:
         await messenger.answer_callback(event.callback_id, answer)
         await self.refresh(cal_event.id, **here)
         await self.refresh_footer(cal_event.review_round_id)
+        if answer == CONFIRMED:
+            await self._m.on_confirmed(cal_event.id)
+
+    async def _undo(self, event: CallbackEvent, cal_event: CalEvent) -> None:
+        messenger = self._ctx.messenger
+        here = {"chat_id": event.chat_id, "message_id": event.message_id}
+        if not self._m.sync.can_undo(cal_event):
+            expired = cal_event.status == "synced"
+            answer = UNDO_EXPIRED if expired else STATUS_ANSWERS.get(cal_event.status)
+            await messenger.answer_callback(event.callback_id, answer, alert=True)
+            await self.refresh(cal_event.id, **here)
+            return
+        try:
+            await self._m.sync.undo(cal_event)
+        except GoogleError as exc:
+            await messenger.answer_callback(
+                event.callback_id, f"Google: Löschen fehlgeschlagen ({exc}).", alert=True
+            )
+            return
+        await messenger.answer_callback(event.callback_id, "↩️ Aus dem Kalender entfernt.")
+        await self.refresh(cal_event.id, **here)
+
+    async def _retry(self, event: CallbackEvent, cal_event: CalEvent) -> None:
+        messenger = self._ctx.messenger
+        if not review_cards.rejected(cal_event):
+            await messenger.answer_callback(event.callback_id, STATUS_ANSWERS.get(cal_event.status))
+            await self.refresh(cal_event.id, chat_id=event.chat_id, message_id=event.message_id)
+            return
+        await messenger.answer_callback(event.callback_id, "🔁 Versuche es erneut …")
+        await self._m.retry_sync(cal_event.id)
 
     async def _confirm_or_ask(self, event: CallbackEvent, cal_event: CalEvent) -> str:
         missing = cal_event.missing
@@ -310,8 +352,7 @@ class CalendarReview:
         if not await self._repo.transition_event(cal_event.id, "confirmed", expected=("draft",)):
             return "Schon erledigt."
         log.info("Calendar: Termin %d bestätigt", cal_event.id)
-        await self._m.on_confirmed(cal_event.id)
-        return CONFIRMED
+        return CONFIRMED  # the caller answers first, then calls ``on_confirmed`` (Google)
 
     async def _add(self, event: CallbackEvent, cal_event: CalEvent) -> None:
         if cal_event.input_id is None:
@@ -348,16 +389,18 @@ class CalendarReview:
                 text, keyboard = review_cards.confirm_all_prompt(round_.id, stats)
                 await messenger.edit_text(event.chat_id, event.message_id, text, keyboard=keyboard)
             return
-        done = 0
+        confirmed: list[int] = []
         for cal_event in await self._repo.round_events(round_.id):
             if cal_event.status != "draft" or cal_event.missing:
                 continue
             if await self.confirm(cal_event) == CONFIRMED:
-                done += 1
+                confirmed.append(cal_event.id)
                 await self.refresh(cal_event.id)
-        note = f"✅ {done} übernommen."
+        note = f"✅ {len(confirmed)} übernommen."
         await messenger.answer_callback(event.callback_id, note)
         await self.refresh_footer(round_.id, note=note)
+        for event_id in confirmed:
+            await self._m.on_confirmed(event_id)
 
     async def _send_source(self, event: CallbackEvent, cal_event: CalEvent) -> None:
         messenger = self._ctx.messenger
@@ -493,7 +536,13 @@ class CalendarReview:
                 await messenger.send_text(item.chat_id, confirmation, silent=True)
                 await self.ask(item.chat_id, card_id, fresh, action, confirm_after=True)
                 return
-            confirmation += " · " + await self.confirm(fresh)
+            answer = await self.confirm(fresh)
+            confirmation += " · " + answer
+            if answer == CONFIRMED:
+                await self.after_change(fresh.id)
+                await messenger.send_text(item.chat_id, confirmation, silent=True)
+                await self._m.on_confirmed(fresh.id)
+                return
         await self.after_change(fresh.id)
         await messenger.send_text(item.chat_id, confirmation, silent=True)
 

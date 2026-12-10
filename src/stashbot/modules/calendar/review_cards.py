@@ -18,6 +18,8 @@ und    restore a deleted draft
 all    confirm all complete drafts of a round – asks first
 allx   confirm all: yes
 alln   confirm all: no
+un     ↩️ undo: delete the Google event (24 h after the sync)
+rs     🔁 try again after Google rejected the event
 =====  ====================================================
 
 Numbers are ``#T1``, ``#T2`` … so they never clash with finance's ``#1``.
@@ -30,6 +32,7 @@ from datetime import date, datetime, timedelta
 
 from stashbot.core.messenger import Button, Keyboard, cb, truncate
 from stashbot.modules.calendar.models import CalEvent, CalInput, RoundStats
+from stashbot.modules.calendar.sync import GIVE_UP
 
 PREFIX = "cr"
 NUMBER_PREFIX = "T"
@@ -108,8 +111,13 @@ def render_text(
         lines.append(f"📄 {html.escape(cal_input.ai_warning)}")
     lines.append("")
     match event.status:
-        case "confirmed" | "sync_failed":
+        case "confirmed":
             lines.append("✅ Übernommen – wird im Google Kalender angelegt.")
+        case "sync_failed" if rejected(event):
+            error = html.escape(event.last_sync_error or "unbekannter Fehler")
+            lines.append(f"⚠️ Übernommen, aber Google lehnt ab ({error}).")
+        case "sync_failed":
+            lines.append("⏳ Übernommen – noch nicht im Kalender, ich versuche es weiter.")
         case "synced":
             lines.append("✅ Im Kalender.")
         case "deleted":
@@ -140,6 +148,24 @@ def card_keyboard(event: CalEvent) -> Keyboard:
             Button("🗑️ Löschen", cb(PREFIX, "del", eid)),
         ],
     ]
+
+
+def rejected(event: CalEvent) -> bool:
+    """Google refused the event for good: no automatic retries, only 🔁."""
+    return event.status == "sync_failed" and event.sync_attempts >= GIVE_UP
+
+
+def synced_keyboard(event: CalEvent, *, undo: bool) -> Keyboard:
+    row = []
+    if event.google_link:
+        row.append(Button("🔗 Öffnen", url=event.google_link))
+    if undo:
+        row.append(Button("↩️ Rückgängig", cb(PREFIX, "un", event.id)))
+    return [row] if row else []
+
+
+def retry_keyboard(event: CalEvent) -> Keyboard:
+    return [[Button("🔁 Erneut versuchen", cb(PREFIX, "rs", event.id))]]
 
 
 def deleted_keyboard(event: CalEvent) -> Keyboard:

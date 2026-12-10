@@ -79,6 +79,12 @@ def _event(row: aiosqlite.Row) -> CalEvent:
         warning=row["warning"],
         review_round_id=row["review_round_id"],
         review_number=row["review_number"],
+        google_event_id=row["google_event_id"],
+        google_link=row["google_link"],
+        sync_attempts=row["sync_attempts"],
+        last_sync_error=row["last_sync_error"],
+        synced_at=row["synced_at"],
+        updated_at=row["updated_at"],
     )
 
 
@@ -269,6 +275,71 @@ class CalendarRepo:
             cursor = await conn.execute(
                 f"UPDATE cal_events SET {sets} WHERE id = ? AND status IN ({marks})",
                 (*params, event_id, *expected),
+            )
+            changed = cursor.rowcount
+            await cursor.close()
+        return changed == 1
+
+    async def events_by_status(self, *statuses: EventStatus) -> list[CalEvent]:
+        marks = ",".join("?" for _ in statuses)
+        rows = await self.db.fetch_all(
+            f"SELECT * FROM cal_events WHERE status IN ({marks}) ORDER BY id", statuses
+        )
+        return [_event(r) for r in rows]
+
+    # --- Google sync -----------------------------------------------------------------------------
+
+    async def assign_google_id(self, event_id: int, google_id: str) -> str:
+        """Store the Google event ID once (before the first attempt); returns the stored one."""
+        await self.db.execute(
+            "UPDATE cal_events SET google_event_id = ? WHERE id = ? AND google_event_id IS NULL",
+            (google_id, event_id),
+        )
+        row = await self.db.fetch_one(
+            "SELECT google_event_id FROM cal_events WHERE id = ?", (event_id,)
+        )
+        assert row is not None and row["google_event_id"]
+        return str(row["google_event_id"])
+
+    async def mark_synced(self, event_id: int, link: str | None) -> bool:
+        now = self._now()
+        async with self.db.transaction() as conn:
+            cursor = await conn.execute(
+                "UPDATE cal_events SET status = 'synced', google_link = ?, synced_at = ?,"
+                " last_sync_error = NULL, updated_at = ?"
+                " WHERE id = ? AND status IN ('confirmed', 'sync_failed')",
+                (link, now, now, event_id),
+            )
+            changed = cursor.rowcount
+            await cursor.close()
+        return changed == 1
+
+    async def mark_sync_failed(
+        self, event_id: int, error: str, *, attempts: int | None = None
+    ) -> int:
+        """Status ``sync_failed``, one more attempt (or a fixed count); returns the count."""
+        now = self._now()
+        count = "?" if attempts is not None else "sync_attempts + 1"
+        params: list[Any] = [] if attempts is None else [attempts]
+        await self.db.execute(
+            f"UPDATE cal_events SET status = 'sync_failed', sync_attempts = {count},"
+            " last_sync_error = ?, updated_at = ?"
+            " WHERE id = ? AND status IN ('confirmed', 'sync_failed')",
+            (*params, error[:200], now, event_id),
+        )
+        row = await self.db.fetch_one(
+            "SELECT sync_attempts FROM cal_events WHERE id = ?", (event_id,)
+        )
+        return int(row["sync_attempts"]) if row else 0
+
+    async def reset_sync(self, event_id: int) -> bool:
+        """🔁 after a permanent error: back to ``confirmed`` with a fresh attempt count."""
+        now = self._now()
+        async with self.db.transaction() as conn:
+            cursor = await conn.execute(
+                "UPDATE cal_events SET status = 'confirmed', sync_attempts = 0, updated_at = ?"
+                " WHERE id = ? AND status = 'sync_failed'",
+                (now, event_id),
             )
             changed = cursor.rowcount
             await cursor.close()

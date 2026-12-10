@@ -4,21 +4,27 @@ Intake (K2): after "📅 Termin" in the mode picker the files are stored under
 ``data/calendar/inbox`` and the picker card becomes the intake card. Analysis (K3): together with
 finance in the daily batch (own job, own requests), or right away via ``/analyze now`` and
 ``⚡ Jetzt analysieren``. Review (K4, ``review.py``): right after finance's review, or by
-``/review``. Google sync (K5) follows. Logs contain IDs only – never titles, places or file
+``/review``. Google sync (K5, ``sync.py``): right after the confirmation, failures again by the
+``calendar.sync`` job with backoff. Logs contain IDs only – never titles, places or file
 contents.
 """
 
 from __future__ import annotations
 
+import argparse
+import html
 import logging
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta
 from typing import ClassVar
 
+import httpx
+
 from stashbot.ai.client import GeminiClient, LLMClient, LLMUnavailableError
 from stashbot.ai.runner import AnalysisError, AnalysisReport, BatchRunner
 from stashbot.ai.usage import UsageRecorder
-from stashbot.clock import to_iso
+from stashbot.clock import Clock, to_iso
+from stashbot.config import Settings
 from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import IntakeItem
 from stashbot.core.messenger import Keyboard
@@ -34,11 +40,14 @@ from stashbot.core.module import (
 from stashbot.core.scheduler import JobRunStore
 from stashbot.modules.calendar import cards, review_cards
 from stashbot.modules.calendar.adapter import CalendarAdapter
+from stashbot.modules.calendar.google import GoogleCalendar, TokenStore
 from stashbot.modules.calendar.intake import CalendarFiles, file_kind, sha256_hex
 from stashbot.modules.calendar.models import CalInput, InputFile
 from stashbot.modules.calendar.repo import CalendarRepo
 from stashbot.modules.calendar.review import CalendarReview, leading_refs
+from stashbot.modules.calendar.review_cards import ref
 from stashbot.modules.calendar.schema import CALENDAR_MIGRATIONS
+from stashbot.modules.calendar.sync import REF, CalendarSync, SyncResult
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +60,19 @@ PICK_A_CARD = "Bitte auf die einzelne Termin-Karte im Review antworten."
 REVIEW_JOB = "calendar.review"
 # The calendar review comes right after finance's cards (and before the core reminder, +1 min).
 REVIEW_DELAY = timedelta(seconds=30)
+SYNC_JOB = "calendar.sync"
+SYNC_EVERY = timedelta(minutes=10)
+TOKEN_FILE = "google_token.json"
+AUTH_HINTS = {
+    "no_client": "⚠️ Google Kalender ist nicht eingerichtet (calendar.client_id/client_secret "
+    "fehlen). Übernommene Termine warten und werden eingetragen, sobald er verbunden ist.",
+    "no_token": "⚠️ Noch nicht bei Google angemeldet – auf dem Server "
+    "<code>sudo stashbot-admin calendar auth</code> ausführen. Übernommene Termine warten "
+    "bis dahin.",
+    "reauth": "⚠️ Google-Zugang abgelaufen oder widerrufen – auf dem Server "
+    "<code>sudo stashbot-admin calendar auth</code> ausführen. Übernommene Termine warten "
+    "bis dahin.",
+}
 
 
 class CalendarModule(BaseModule):
@@ -64,8 +86,16 @@ class CalendarModule(BaseModule):
         {cards.INTAKE_PREFIX, review_cards.PREFIX}
     )
 
-    def __init__(self, client_factory: Callable[[], LLMClient] | None = None) -> None:
+    def __init__(
+        self,
+        client_factory: Callable[[], LLMClient] | None = None,
+        *,
+        google_transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         super().__init__()
+        self._google_transport = google_transport  # tests pass an httpx.MockTransport
+        self._google: GoogleCalendar | None = None
+        self._sync: CalendarSync | None = None
         self._repo: CalendarRepo | None = None
         self._files: CalendarFiles | None = None
         self._runner: BatchRunner[CalInput] | None = None
@@ -90,6 +120,12 @@ class CalendarModule(BaseModule):
             usage=self._usage,
             client_factory=self._client_factory or self._gemini_client,
         )
+        self._google = google_calendar(ctx.settings, ctx.clock, transport=self._google_transport)
+        self._sync = CalendarSync(self._repo, self._google, ctx.settings, ctx.clock)
+
+    async def shutdown(self) -> None:
+        if self._google is not None:
+            await self._google.close()
 
     def _gemini_client(self) -> LLMClient:
         ai = self.ctx.settings.ai
@@ -105,6 +141,18 @@ class CalendarModule(BaseModule):
         if self._runner is None:
             raise RuntimeError("Calendar-Modul nicht initialisiert")
         return self._runner
+
+    @property
+    def sync(self) -> CalendarSync:
+        if self._sync is None:
+            raise RuntimeError("Calendar-Modul nicht initialisiert")
+        return self._sync
+
+    @property
+    def google(self) -> GoogleCalendar:
+        if self._google is None:
+            raise RuntimeError("Calendar-Modul nicht initialisiert")
+        return self._google
 
     @property
     def usage(self) -> UsageRecorder:
@@ -123,6 +171,11 @@ class CalendarModule(BaseModule):
         if self._files is None:
             raise RuntimeError("Calendar-Modul nicht initialisiert")
         return self._files
+
+    def register_cli(self, sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+        from stashbot.modules.calendar.cli import register
+
+        register(sub)
 
     def help_text(self) -> str | None:
         return (
@@ -341,6 +394,7 @@ class CalendarModule(BaseModule):
                 daily_at=_after(settings.finance.review_time, REVIEW_DELAY),
                 catch_up=True,
             ),
+            JobSpec(SYNC_JOB, self._job_sync, every=SYNC_EVERY, first_delay=timedelta(seconds=90)),
             JobSpec(
                 "calendar.maintenance",
                 self._job_maintenance,
@@ -433,9 +487,60 @@ class CalendarModule(BaseModule):
         waiting = len(await self.repo.inputs_by_status("pending", "batch_submitted"))
         return ReviewStart(shown=await self.review_flow.start_round(chat_id), waiting=waiting)
 
+    # --- Google sync ---------------------------------------------------------------------------
+
     async def on_confirmed(self, event_id: int) -> None:
-        """A confirmed event; the Google sync follows with K5."""
-        return None
+        """Confirmed in the review (committed) → first attempt right away."""
+        await self.sync_one(event_id)
+
+    async def sync_one(self, event_id: int) -> SyncResult:
+        result = await self.sync.sync_event(event_id)
+        if result.outcome == "waiting":
+            await self._auth_hint()
+        elif result.outcome == "synced":
+            await self._clear_auth_hint()
+        if result.outcome in ("synced", "failed"):
+            await self.review_flow.refresh(event_id)
+        if result.notify:
+            event = await self.repo.event(event_id)
+            if event is not None:
+                await self._notify(html.escape(result.notify).replace(REF, ref(event)))
+        return result
+
+    async def retry_sync(self, event_id: int) -> SyncResult | None:
+        """🔁 after Google rejected the event: a fresh attempt series."""
+        if not await self.repo.reset_sync(event_id):
+            return None
+        return await self.sync_one(event_id)
+
+    async def _auth_hint(self) -> None:
+        """Tell the user once that Google is not connected (flag in ``job_runs``)."""
+        jobs = JobRunStore(self.ctx.db, self.ctx.clock)
+        run = await jobs.get(SYNC_JOB)
+        if run is not None and run.payload.get("auth_hint"):
+            return
+        status = self.google.status()
+        await jobs.set_payload(SYNC_JOB, {"auth_hint": True})
+        await self._notify(AUTH_HINTS.get(status, AUTH_HINTS["reauth"]))
+
+    async def _clear_auth_hint(self) -> None:
+        jobs = JobRunStore(self.ctx.db, self.ctx.clock)
+        run = await jobs.get(SYNC_JOB)
+        if run is not None and run.payload.get("auth_hint"):
+            await jobs.set_payload(SYNC_JOB, {})
+
+    async def _job_sync(self) -> None:
+        """Confirmed events that are not in Google yet (backoff per event)."""
+        due = await self.sync.due()
+        if not due:
+            return
+        if self.google.status() != "ok":
+            await self._auth_hint()
+            return
+        for event in due:
+            result = await self.sync_one(event.id)
+            if result.outcome == "waiting":
+                return  # login lost meanwhile – the rest waits too
 
     async def finish_inputs(self) -> None:
         """Inputs without open drafts are done: their files go (no archive)."""
@@ -471,6 +576,13 @@ class CalendarModule(BaseModule):
     async def _notify(self, text: str) -> None:
         for chat_id in self.ctx.settings.telegram.allowed_chat_ids[:1]:
             await self.ctx.messenger.send_text(chat_id, text, silent=True)
+
+
+def google_calendar(
+    settings: Settings, clock: Clock, *, transport: httpx.AsyncBaseTransport | None = None
+) -> GoogleCalendar:
+    store = TokenStore(settings.storage.calendar_dir / TOKEN_FILE)
+    return GoogleCalendar(settings, store, clock, transport=transport)
 
 
 def _inputs(n: int, *, prefix: str = "") -> str:

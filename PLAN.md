@@ -110,7 +110,7 @@ stash-bot/
 │   │   │   │   └── correction.py # Freitext-Korrektur → ReceiptPatch
 │   │   │   ├── files.py        # Inbox → Archiv YYYY/MM, Löschen, Waisen-Bereinigung
 │   │   │   └── ledger.py       # Buchen, Dateiaktion, Wartung
-│   │   └── calendar/           # docs/plans/calendar.md (im Aufbau: Eingang, Analyse, Review)
+│   │   └── calendar/           # docs/plans/calendar.md (Eingang, Analyse, Review, Google)
 │   │       ├── module.py       # CalendarModule: 📅 Termin in der Modus-Auswahl, Karte (ci:)
 │   │       ├── schema.py       # Migrationen (cal_inputs, cal_events, cal_review_rounds)
 │   │       ├── models.py  repo.py   # CalInput/CalEvent, KI-Ausgabe (Pydantic), SQL
@@ -122,7 +122,10 @@ stash-bot/
 │   │       ├── cards.py        # Texte und Keyboard der Eingangskarte (⚡ analysieren, 🗑️)
 │   │       ├── review.py       # Review: Runden (#T1…), Buttons, ForceReply, Korrekturen (cr:)
 │   │       ├── review_cards.py # Texte und Keyboards der Review-Karten, Kopf, Fußzeile
-│   │       └── correction.py   # Freitext → validierter EventPatch (+ add/delete)
+│   │       ├── correction.py   # Freitext → validierter EventPatch (+ add/delete)
+│   │       ├── google.py       # Google Calendar REST (httpx), OAuth-Token-Refresh, Token-Datei
+│   │       ├── sync.py         # bestätigte Termine → Google: feste ID, Backoff, Rückgängig
+│   │       └── cli.py          # stashbot calendar auth|test|status (Loopback + PKCE)
 │   └── web/
 │       ├── app.py              # FastAPI-Factory, Middleware (Security-Header, Origin), Login
 │       ├── security.py         # argon2-cffi, Server-Side-Sessions, CSRF, Rate-Limit, Header
@@ -152,6 +155,7 @@ data/
 │   ├── inbox/<receipt_id>-<rand>.<ext>
 │   └── archive/YYYY/MM/<tx_id>-<slug>.<ext>
 ├── calendar/
+│   ├── google_token.json               # Refresh-Token (0600) – Secret, im Backup enthalten
 │   └── inbox/<input_id>-<rand>.<ext>   # nur bis „erledigt“/„verworfen“, kein Archiv
 └── tmp/                   # Temporäre Dateien, wird regelmäßig geleert
 ```
