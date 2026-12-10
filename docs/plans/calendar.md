@@ -4,7 +4,7 @@
 > (Architektur; v1 ist fertig und produktiv). Status: **vom User freigegeben (2026-12-10).**
 > **Voraussetzung:** `docs/plans/mode-picker.md` (Modus-Auswahl, Finance kein Fallback) ist umgesetzt. Arbeite in den Meilensteinen unten; nach jedem: Gates grün, Commit,
 > Push, Checkbox abhaken. Optional später: E-Mail-Eingang (`docs/plans/email-intake.md`) liefert
-> ebenfalls `#termin`-Eingänge an dieses Modul.
+> ebenfalls Eingänge an dieses Modul (über die Modus-Auswahl).
 
 ## 1. Ziel (Anforderungen des Users)
 
@@ -23,7 +23,7 @@
 
 | # | Frage | Empfehlung | Begründung |
 |---|---|---|---|
-| E-K1 | Wie kommt ein Eingang zum Modul? | Über die **Modus-Auswahl** nach dem Senden (`📅 Termin`, siehe `mode-picker.md`). Abkürzungen ohne Rückfrage: Tag **`#termin`** und Chat-Modus **`/termin`** (10 min, `/done` beendet) | Vorgabe des Users: Finance ist kein Fallback; erst nach der Auswahl erscheinen die Modus-Buttons. |
+| E-K1 | Wie kommt ein Eingang zum Modul? | **Nur** über die **Modus-Auswahl** nach dem Senden (`📅 Termin`, siehe `mode-picker.md`). **Keine Abkürzungen** (kein `#termin`, kein `/termin`-Modus; geändert 2026-12-10) | Vorgabe des Users: Finance ist kein Fallback; erst nach der Auswahl erscheinen die Modus-Buttons. Ohne Abkürzungen gibt es keine Fehlzuordnungen. |
 | E-K2 | Google-Zugang | **OAuth als der User** („Desktop-App“-Client im eigenen Google-Cloud-Projekt), App-Status **„In Produktion“** (nicht „Test“), einmalige Anmeldung per `stashbot calendar auth` | **Kein Service-Account:** Erinnerungen sind laut Google privat pro authentifiziertem Nutzer; Overrides eines Service-Accounts würden beim User nicht erinnern. Im Status „Test“ verfallen Refresh-Tokens nach 7 Tagen. |
 | E-K3 | Welcher Kalender / Scope? | **Hauptkalender des Users** (`calendar_id = "primary"`), StashBot handelt als der User; Scope `calendar.events.owned` | Vom User so entschieden. `events.owned` = nur Termine in eigenen Kalendern, kein Lesen fremder Kalender. |
 | E-K4 | Mehrere Termine, aber **nichts markiert** | **Alle vorschlagen** mit Warnung „⚠️ Keine Markierung erkannt – nicht benötigte löschen“ | Nichts geht verloren; Löschen ist ein Tap. |
@@ -55,7 +55,7 @@ Heute gehört der Gemini-Code dem Finance-Modul (`modules/finance/analysis/`). F
 
 ```
 src/stashbot/modules/calendar/
-  module.py      # CalendarModule: Tag "termin", /termin-Modus, Commands, Jobs, Callbacks "ci"/"cr"
+  module.py      # CalendarModule: pickable (📅 Termin), Commands, Jobs, Callbacks "ci"/"cr"
   schema.py      # Migrationen (stashbot.db)
   models.py      # Pydantic: EventExtraction, EventDraft, EventPatch
   repo.py        # SQL
@@ -133,7 +133,7 @@ class EventExtraction(BaseModel):
 Prompt-Kern: „Gib alle erkennbaren Termine zurück und setze `marked` korrekt; erfinde keine
 Uhrzeit, keinen Titel und kein Jahr.“ **Die Filterung macht Python** (deterministisch, testbar):
 `has_marks and any(marked)` → nur markierte; sonst alle mit Warnung (E-K4). Caption des Users
-geht als Kontext mit (z. B. „#termin Zahnarzt“ → Titelvorschlag; ein Datum in der Caption gewinnt).
+geht als Kontext mit (z. B. „Zahnarzt“ → Titelvorschlag; ein Datum in der Caption gewinnt).
 
 Python-Nachbearbeitung: fehlendes Jahr → nächstes Vorkommen ab Eingangsdatum; relative Angaben
 gegen das Eingangsdatum (Zeitzone `storage.timezone`); Datum in der Vergangenheit oder > 2 Jahre
@@ -141,7 +141,7 @@ gegen das Eingangsdatum (Zeitzone `storage.timezone`); Datum in der Vergangenhei
 
 ### 4.4 Telegram-Ablauf
 
-- **Eingang** (nach `📅 Termin` in der Modus-Auswahl oder per `#termin`/`/termin`): die
+- **Eingang** (nach `📅 Termin` in der Modus-Auswahl): die
   Auswahl-Karte wird zum Ack „📅 Für die Termin-Analyse vorgemerkt“ mit `🗑️ Verwerfen` (`ci:d:<id>`)
   und `⚡ Jetzt analysieren` (`ci:now:<id>`). Originalnachricht bleibt (kein Vault).
 - **Review (09:00, nach Finance):** Kopf „📅 Termine (n)“, eine Karte pro Termin:
@@ -217,7 +217,6 @@ calendar.calendar_id = "primary"
 calendar.default_duration_minutes = 60
 calendar.reminders_minutes = [10080, 1440, 60]
 calendar.all_day_reminders_minutes = [10080, 1440, 60]
-calendar.mode_minutes = 10          # Dauer des /termin-Modus
 ```
 
 Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbunden: ja/nein“.
@@ -236,8 +235,8 @@ Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbund
 - [ ] **K1 – KI-Refactor:** `stashbot/ai/` + `BatchRunner` + Finance-Adapter, Migration
   `ai_batch_jobs.module`; alle bestehenden Tests grün, keine Verhaltensänderung.
 - [ ] **K2 – Modul-Gerüst & Eingang:** Schema, `📅 Termin` in der Modus-Auswahl (`pickable`),
-  `#termin` + `/termin`-Modus, Inbox-Ablage, Ack (editiert die Auswahl-Karte), Verwerfen,
-  Routing-Tests (`#private` schlägt `#termin`).
+  Inbox-Ablage, Ack (editiert die Auswahl-Karte), Verwerfen, Routing-Tests (Private-Modus an →
+  Vault, nie Termin; `#termin` ist kein Tag).
 - [ ] **K3 – Analyse:** Prompt + Schema, Adapter, Markierungs-Filter, Jahr/relativ-Auflösung,
   `/analyze now` inkl. Termine, Kosten in `ai_usage`. Tests mit Fake-LLM (markiert/unmarkiert/
   gemischt, nur Datum, kaputtes JSON).

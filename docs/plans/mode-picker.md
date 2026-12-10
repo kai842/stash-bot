@@ -2,19 +2,28 @@
 
 > **Übergabe an eine neue Session.** Lies zuerst `AGENTS.md` und `PLAN.md` (§3.2 Routing).
 > Dieser Umbau ist **Voraussetzung** für `docs/plans/calendar.md` und `docs/plans/email-intake.md`
-> und kommt als Erstes. Status: **vom User freigegeben (2026-12-10).**
+> und kommt als Erstes. Status: **vom User freigegeben (2026-12-10), geändert am 2026-12-10:
+> keine Abkürzungen, Vault nur über den Private-Modus (§2).**
 > Nach jedem Meilenstein: Gates grün, Commit, Push, Checkbox abhaken.
 
 ## 1. Ziel (Vorgabe des Users)
 
-Finance ist ein gleichwertiger Modus wie Vault und Termine, **kein automatischer Fallback** mehr.
-Schickt der User etwas ohne explizites Signal, fragt der Bot zuerst **„Wohin damit?“**. Erst nach
-der Auswahl erscheinen die Buttons des gewählten Modus (bei Finance z. B. Typ/Kategorie).
+Finance ist ein gleichwertiger Modus wie Termine, **kein automatischer Fallback** mehr.
+Schickt der User etwas außerhalb des Private-Modus, fragt der Bot zuerst **„Wohin damit?“**. Erst
+nach der Auswahl erscheinen die Buttons des gewählten Modus (bei Finance z. B. Typ/Kategorie).
+
+**Zwei getrennte Welten (Vorgabe des Users, 2026-12-10):**
+
+- **Private-Modus an** (`/private`, bis `/done` oder Ablauf): Alles, was gepostet wird, geht in den
+  Vault. Kein anderes Modul bekommt etwas.
+- **Private-Modus aus:** Jeder Eingang bekommt die Modus-Auswahl – **ohne Vault-Button**. Es gibt
+  keinen Weg in den Vault (kein Tag, kein Button, keine Abkürzung). Dadurch gibt es keine
+  Fehlzuordnungen zwischen Vault und den anderen Modulen.
 
 ```
 User: [Foto]
 Bot:  📥 1 Foto – wohin damit?
-      [💶 Finanzen] [📅 Termin] [🔒 Vault]
+      [💶 Finanzen] [📅 Termin]
       [🗑️ Verwerfen]
         │ 💶 gewählt
         ▼
@@ -23,30 +32,33 @@ Bot:  (dieselbe Nachricht wird zur Finance-Eingangskarte: Ausgabe/Einnahme, Kate
 
 ## 2. Regeln
 
-- **Abkürzungen bleiben:** Tags (`#private`, später `#termin`, optional `#beleg`) und Chat-Modi
-  (`/private`, später `/termin`) routen weiterhin direkt, ohne Rückfrage. Ebenso wartende
-  Eingaben, Antworten auf Bot-Nachrichten und `claims()` (z. B. `#n`-Korrekturen im Review).
-  Nur der bisherige Schritt 6 „Fallback → finance“ wird zu „Modus-Auswahl“.
-- **Buttons:** nur aktivierte Module, die Eingänge annehmen (`modules.enabled`), feste
-  Reihenfolge: Finanzen, Termin, Vault; dazu `🗑️ Verwerfen`. Ist nur ein Modul aktiv, trotzdem
-  fragen (keine stille Automatik).
+- **Keine Abkürzungen:** Es gibt keine Routing-Tags mehr. Entfallen: `#private`, das Wort
+  `private` am Anfang, ein bloßes `#private` als Modus-Schalter, `#beleg`, `#termin`, `/termin`. Die Tag-Stufe im Router wird entfernt (`BaseModule.tags`, `match_tag`).
+- **Private-Modus bleibt** (`/private` an, `/done` aus, Ablauf nach `vault.private_mode_minutes`,
+  jede Nachricht verlängert). Er ist der **einzige** Weg in den Vault per Telegram (der
+  Web-Upload `/vault/upload` bleibt unabhängig davon bestehen). Er hat Vorrang vor allem anderen:
+  wartende Eingaben, Antworten auf Bot-Nachrichten und `claims()` greifen nur, wenn er aus ist.
+  Befehle und Buttons auf bestehenden Karten funktionieren weiter.
+- **Router-Reihenfolge:** ① Private-Modus → Vault, ② wartende Eingabe, ③ Antwort auf eine
+  Bot-Nachricht, ④ `claims()` (z. B. `#n`-Korrekturen im Review), ⑤ Modus-Auswahl.
+- **Buttons:** nur aktivierte Module mit `pickable = True` (Finance, später Calendar; **Vault
+  nie**), feste Reihenfolge: Finanzen, Termin; dazu `🗑️ Verwerfen`. Ist nur ein Modul aktiv,
+  trotzdem fragen (keine stille Automatik).
 - **Vor der Auswahl passiert nichts:** kein Download, keine Datei auf der Platte, keine KI.
   Die Auswahl-Karte zeigt **keinen Inhalt** (keine Caption, kein Dateiname) – nur Art und Anzahl
-  („📥 3 Fotos“, „📥 1 PDF“, „📥 Text“), weil der Eingang auch für den Vault bestimmt sein kann.
-- **Vault (AGENTS-Regel 1, Fail-Closed):** Nach `🔒 Vault` gilt der Eingang als Vault-geroutet;
-  jeder Fehler danach bleibt im Vault-Pfad (Meldung, Nachricht bleibt im Chat), nie Finance.
-  Der Vault löscht wie bisher Original **und** Auswahl-Karte.
+  („📥 3 Fotos“, „📥 1 PDF“, „📥 Text“).
+- **Vault (AGENTS-Regel 1, Fail-Closed):** unverändert für den Private-Modus: jeder Fehler bleibt
+  im Vault-Pfad (Meldung, Nachricht bleibt im Chat), nie Finance.
 - **Wahl ist endgültig:** Nach der Auswahl verschwinden die Modus-Buttons (idempotente Callbacks,
   ein zweiter Klick tut nichts). Korrektur nur über Verwerfen/Löschen im jeweiligen Modul.
 - **Kein Ablauf ins Leere:** Offene Auswahlen bleiben bestehen (SQLite). Das 09:00-Review
-  erwähnt sie: „📥 2 Eingänge warten auf eine Auswahl“ (Link/Reply auf die Karten). Nach 40 h
-  Hinweis, dass ein späteres Vault-Ablegen das Original nicht mehr löschen kann (Telegram löscht
-  nur bis 48 h).
+  erwähnt sie: „📥 2 Eingänge warten auf eine Auswahl“ (Link/Reply auf die Karten). (Der frühere
+  40-h-Hinweis entfällt: Er betraf nur das Ablegen im Vault per Auswahl.)
 - **Alben:** ein Album = eine Auswahl-Karte (der Album-Collector existiert schon).
-- **Text ohne Anhang:** ebenfalls Auswahl (Finance „Text-Beleg“, Termin „Freitext-Termin“, Vault
-  „Notiz“).
-- **E-Mail-Eingänge** (später): gleiche Karte mit Betreff-Vorschau, aber **ohne** Vault-Button
-  (E-Mail ist kein privater Kanal).
+- **Text ohne Anhang:** ebenfalls Auswahl (Finance „Text-Beleg“, Termin „Freitext-Termin“).
+  Notizen für den Vault: Private-Modus an, Text schicken.
+- **E-Mail-Eingänge** (später): gleiche Karte mit Betreff-Vorschau. Der Private-Modus gilt nur
+  für Telegram-Eingänge; eine Mail kommt nie in den Vault.
 
 ## 3. Umsetzung
 
@@ -56,7 +68,8 @@ Bot:  (dieselbe Nachricht wird zur Finance-Eingangskarte: Ausgabe/Einnahme, Kate
   statt Fallback. `BaseModule.is_fallback` und die Fallback-Prüfung entfernen
   (`core/module.py:93`, `core/router.py:86`, `modules/finance/module.py:75`).
 - Neues Klassenattribut `BaseModule.pickable: ClassVar[bool]` + `pick_label`/`pick_icon`/
-  `pick_order`; Vault und Finance `True`, später Calendar.
+  `pick_order`; Finance `True`, später Calendar. **Vault `False`.**
+- (MP2) Tag-Stufe entfernen: `match_tag`, `BaseModule.tags`, Tag-Hinweis in `/help`.
 
 ### 3.2 Persistenz (AGENTS-Regel 10)
 
@@ -86,22 +99,30 @@ CREATE TABLE intake_pending (
   ignorieren) → `item_json` lesen → `NULL` setzen → Commit → `module.handle_intake(item,
   card_message_id=…)`.
 - **Karte wiederverwenden:** `handle_intake` bekommt optional `card_message_id`; Finance editiert
-  diese Nachricht zu seiner Eingangskarte (statt eine neue zu senden), Vault löscht sie zusammen
-  mit dem Original. Module ohne Unterstützung löschen die Karte und senden neu.
+  diese Nachricht zu seiner Eingangskarte (statt eine neue zu senden). Module ohne Unterstützung
+  löschen die Karte und senden neu.
 - `🗑️ Verwerfen` → `discarded`, `item_json=NULL`, Karte löschen; Original bleibt (der User
   entscheidet selbst).
 
 ### 3.4 Finance-Anpassungen
 
 - `handle_intake` ohne Fallback-Annahmen; Eingangskarte kann eine bestehende Nachricht editieren.
-- Optional Tag `#beleg` (bzw. `/beleg`-Modus) als Abkürzung ohne Rückfrage – mit dem User klären,
-  Standard: anbieten.
+- Kein Tag `#beleg`, kein `/beleg`-Modus (User-Entscheidung 2026-12-10).
+
+### 3.4a Vault-Anpassungen
+
+- `tags` leer, `pickable = False`. `handle_intake` nur noch aus dem Private-Modus.
+- Entfernen: das Einschalten des Modus per bloßem `#private`/`private`.
+- `/private <Text>` schaltet den Modus ein **und** legt den Text als ersten Eintrag des Modus im
+  Vault ab (sonst wäre die Notiz verloren, weil die Befehlsnachricht gelöscht wird).
+- Texte im Bot (`UNSUPPORTED` in Finance, `/help`, Modus-Meldung) ohne `#private`.
 
 ### 3.5 Doku
 
-README §7 (Benutzung) umschreiben: Auswahl nach dem Senden, Abkürzungen. PLAN.md §3.2
-aktualisieren. AGENTS.md: „Vor der Modus-Auswahl kein Download, keine KI, kein Inhalt in der
-Auswahl-Karte.“
+README §7 (Benutzung) umschreiben: Auswahl nach dem Senden, Vault nur über den Private-Modus.
+PLAN.md §3.2 aktualisieren. AGENTS.md: „Vor der Modus-Auswahl kein Download, keine KI, kein Inhalt
+in der Auswahl-Karte.“ und „Der Vault bekommt Telegram-Eingänge nur im Private-Modus; die
+Modus-Auswahl hat nie einen Vault-Button.“
 
 ## 4. Meilensteine
 
@@ -120,17 +141,22 @@ Auswahl-Karte.“
   - Nebenbei: Logger `aiosqlite` auf WARNING (loggte bei DEBUG SQL-Parameter, also Inhalte).
   - Zwischenstand: Auswahl-Karte ohne Buttons – **erst mit MP2 deployen.**
 - [ ] **MP2 – Auswahl-Karte & Callbacks:** Karte, `in:`-Callbacks, Idempotenz, Verwerfen,
-  Karte wiederverwenden (Finance editiert, Vault löscht).
-- [ ] **MP3 – Hinweise & Doku:** offene Auswahlen im 09:00-Review, 40-h-Hinweis, README/PLAN/AGENTS.
+  Karte wiederverwenden (Finance editiert). Tag-Routing und `#private` entfernen,
+  `/private <Text>` = Modus an + Text speichern, Vault nicht mehr `pickable` (§3.4a).
+- [ ] **MP3 – Hinweise & Doku:** offene Auswahlen im 09:00-Review, README/PLAN/AGENTS.
 
 ## 5. Tests
 
-- Foto ohne Tag → Auswahl-Karte, kein Download (Fake-Attachment zählt `fetch()`-Aufrufe = 0),
-  kein Receipt, kein Vault-Eintrag.
-- Auswahl Finance → Karte wird zur Eingangskarte; Auswahl Vault → Ingest, Original + Karte
-  gelöscht, `item_json` ist `NULL`.
+- Foto außerhalb des Private-Modus → Auswahl-Karte, kein Download (Fake-Attachment zählt
+  `fetch()`-Aufrufe = 0), kein Receipt, kein Vault-Eintrag.
+- Auswahl-Karte hat nie einen Vault-Button; ein gefälschter Callback `in:m:<id>:vault` wird
+  abgelehnt.
+- `#private` außerhalb des Modus → normale Auswahl (kein Vault); im Modus → Vault.
+- Private-Modus aktiv: Foto, Text, Antwort auf eine Finance-Karte, wartende Eingabe und
+  `#n`-Text gehen alle in den Vault, nichts an Finance.
+- Auswahl Finance → Karte wird zur Eingangskarte, `item_json` ist `NULL`.
 - Doppelklick / zweiter Modus nach Auswahl → keine Wirkung.
 - Neustart zwischen Senden und Auswahl → Auswahl funktioniert weiter.
-- `#private`, `/private`, Reply, `await_input`, `#n`-Claim → weiter ohne Rückfrage.
+- Reply, `await_input`, `#n`-Claim (Modus aus) → weiter ohne Rückfrage.
 - Auswahl-Karte enthält weder Caption noch Dateiname.
-- Vault-Fehler nach Auswahl → Fehlermeldung, kein Finance-Eintrag (Fail-Closed).
+- Vault-Fehler im Private-Modus → Fehlermeldung, kein Finance-Eintrag (Fail-Closed).

@@ -27,7 +27,7 @@ kein Zugriff auf das Haupt-Postfach des Users.
 |---|---|---|---|
 | E-M1 | Welches Postfach? | **Eigenes, neues Postfach nur für StashBot** (z. B. neues Gmail-Konto oder mailbox.org/Posteo/GMX) mit IMAP + **App-Passwort** | Der Bot bekommt Vollzugriff auf das Postfach; das darf nie das Haupt-Postfach sein. Gmail-App-Passwörter funktionieren für private Konten (2FA nötig), nicht für Workspace-Konten. |
 | E-M2 | Wer darf einliefern? | **Absender-Allowlist** (`email.allowed_senders`) **plus** Prüfung von `Authentication-Results` (DMARC bzw. DKIM `pass`) des eigenen Mail-Providers | Ein `From:` ist trivial fälschbar. Nur die Authentifizierung durch den empfangenden Server beweist die Herkunft. |
-| E-M3 | Routing | Jede Mail erzeugt in Telegram die **Modus-Auswahl** (`📧 <Betreff> – wohin damit?`, Buttons Finanzen/Termin, **ohne Vault**). Abkürzungen: `#beleg` bzw. `#termin` in Betreff/erster Zeile. `#private` → **abgelehnt** (nicht verarbeitet, Telegram-Hinweis) | Vorgabe des Users: Finance ist kein Fallback. AGENTS-Regel 1: Vault-Eingänge dürfen nie in einem anderen Modul landen; E-Mail ist kein privater Kanal, darum kein Vault per Mail. |
+| E-M3 | Routing | Jede Mail erzeugt in Telegram die **Modus-Auswahl** (`📧 <Betreff> – wohin damit?`, Buttons Finanzen/Termin; die Auswahl hat nie einen Vault-Button). **Keine Tags** in Betreff oder Text (geändert 2026-12-10). Der Telegram-Private-Modus gilt nicht für Mails | Vorgabe des Users: Finance ist kein Fallback, keine Abkürzungen; der Vault bekommt nur Telegram-Eingänge im Private-Modus. E-Mail ist kein privater Kanal. |
 | E-M4 | Was passiert mit der Mail danach? | In Ordner `StashBot/Verarbeitet` verschieben (abgelehnte nach `StashBot/Abgelehnt`), nach `email.delete_after_days = 30` löschen | Der Beleg liegt lokal; die Mail auf fremdem Server soll nicht ewig liegen. |
 | E-M5 | Mehrere Anhänge | **Ein Beleg pro relevantem Anhang** (wie Album-Fotos in v1); Mail ohne brauchbaren Anhang → **Text-Beleg aus dem Mail-Text** | Nutzt den bestehenden Finance-Ablauf unverändert. Duplikate fängt die vorhandene SHA-256-Warnung ab. |
 | E-M6 | Abruf | Polling alle `email.poll_minutes = 5` im Bot-Prozess (kein IMAP IDLE) | Einfach, robust, übersteht Neustarts. 5 Minuten Verzögerung sind für Belege egal. |
@@ -65,7 +65,9 @@ IMAP (993, TLS) ──poll──▶ sources/email/poller.py ──▶ parse (ema
     `item.reply_target` → `int | None`). `Messenger.send_text(reply_to=None)` funktioniert bereits.
   - Eingangskarte zeigt bei Mails `📧 <Betreff gekürzt> · <Absender>` statt Bezug auf eine Nachricht.
   - `receipts.source = 'email'` und `transactions.source = 'email'` sind im Schema schon erlaubt.
-  - `IntakeItem.extra` trägt `subject`, `from`, `message_id` (nur für Anzeige; nie Routing außer Tags).
+  - `IntakeItem.extra` trägt `subject`, `from`, `message_id` (nur für Anzeige; nie Routing).
+  - Router: Die Stufe „Private-Modus“ greift nur bei `source == "telegram"`; Mails gehen immer in
+    die Modus-Auswahl.
 
 ### 3.1 MIME-Verarbeitung (`parse.py`)
 
@@ -85,7 +87,7 @@ IMAP (993, TLS) ──poll──▶ sources/email/poller.py ──▶ parse (ema
   - Ohne Anhang: ein Text-Beleg (`kind='text'`) mit Betreff + Text.
 - **Prompt-Injection:** Mail-Inhalt ist nicht vertrauenswürdig. Das bestehende JSON-Schema und das
   Review sind die Schutzschicht; Mail-Text nie als Anweisung an den Bot interpretieren
-  (Tags nur aus Betreff/erster Zeile, und nur `#termin`/`#private`).
+  (es gibt keine Tags; Mail-Text steuert nie das Routing).
 
 ### 3.2 Absenderprüfung (`auth.py`, E-M2)
 
@@ -162,8 +164,7 @@ email.notify_chat_id = 0       # 0 = erste allowed_chat_id
   Eingangskarte für Mails, Tests für Text- und Datei-Belege aus Mails.
 - [ ] **EM3 – Poller & Zustand:** `email_messages`-Migration, IMAP-Client hinter einem Protokoll
   (`MailboxClient`) mit Fake im Test, Move/Fallback, Idempotenz nach Absturz. Routing:
-  Modus-Auswahl ohne Vault-Button; `#private` → abgelehnt; `#termin` nur wenn `calendar` aktiv,
-  sonst Auswahl. Mail-Anhänge (`EmailAttachment`) müssen sich für `intake_pending` serialisieren
+  immer Modus-Auswahl (Termin-Button nur, wenn `calendar` aktiv), auch bei aktivem Private-Modus. Mail-Anhänge (`EmailAttachment`) müssen sich für `intake_pending` serialisieren
   lassen: Rohmail bis zur Auswahl in `data/email/pending/<id>.eml` (0600) ablegen und danach löschen,
   da IMAP-UIDs sich durch das Verschieben ändern.
 - [ ] **EM4 – Config, CLI, Doku:** Settings + Validierung, `check-config`, `email test`,
@@ -178,7 +179,7 @@ email.notify_chat_id = 0       # 0 = erste allowed_chat_id
 - Kein Mail-Inhalt, Betreff oder Absender im Log (Log-Capture, wie beim Vault).
 - Doppelte Zustellung derselben Mail → genau ein Beleg.
 - Mail > Limit, Mail ohne relevanten Inhalt, Anhang mit falscher Endung (PDF als `.jpg`).
-- `#private` im Betreff → kein Finance-Eintrag, kein Vault-Eintrag, Mail in `Abgelehnt`.
+- Mail bei aktivem Telegram-Private-Modus → Modus-Auswahl, kein Vault-Eintrag.
 - Alle Tests offline (AGENTS §5.3); IMAP nur über den Fake.
 
 ## 6. Offene Punkte zur Prüfung beim Umsetzen
