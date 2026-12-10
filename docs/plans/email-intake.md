@@ -2,7 +2,7 @@
 
 > **Übergabe an eine neue Session.** Lies zuerst `AGENTS.md` (harte Regeln) und `PLAN.md`
 > (Architektur, v1 ist fertig und produktiv). Dieser Plan ergänzt v1 um einen zweiten
-> Eingangskanal. Status: **freigegeben (2026-12-10), außer E-M1 (Postfach) – Bestätigung des Users steht aus.**
+> Eingangskanal. Status: **freigegeben (2026-12-10), E-M1 (eigenes Postfach) vom User am 2026-12-10 bestätigt.**
 > **Voraussetzung:** `docs/plans/mode-picker.md` (Modus-Auswahl, Finance kein Fallback) ist umgesetzt.
 > Arbeite in den Meilensteinen unten; nach jedem: Gates grün, Commit, Push, Checkbox abhaken.
 
@@ -156,10 +156,30 @@ email.notify_chat_id = 0       # 0 = erste allowed_chat_id
 
 ## 4. Meilensteine
 
-- [ ] **EM1 – Parser & Auth (offline):** `parse.py`, `auth.py`, `EmailAttachment`, Fixtures
+- [x] **EM1 – Parser & Auth (offline):** `parse.py`, `auth.py`, `EmailAttachment`, Fixtures
   (`tests/fixtures/email/*.eml`): Gmail-Weiterleitung, Outlook-`message/rfc822`, HTML-only,
   Logo-Inline-Bild, PDF + AGB-PDF, Zip, gefälschter Absender (`dkim=fail`), zweiter gefälschter
   `Authentication-Results`-Header unterhalb des echten, Umlaute in Betreff/Dateinamen (RFC 2047/2231).
+  - Neu: `src/stashbot/sources/email/` mit `parse.py` (`parse_mail` → `ParsedMail`: Message-ID,
+    Betreff, Absender, Text, relevante Anhänge, Gründe für Übersprungenes, Auth-Header),
+    `auth.py` (`check_sender` → `Verdict` mit Grund-Code) und `attachment.py`
+    (`EmailAttachment`, Restorer für `intake_pending`). `sniff_mime` liegt jetzt in
+    `core/mime.py`. Die Fixtures erzeugt `tests/fixtures/email/make_fixtures.py`; alle Adressen
+    sind erfunden.
+  - Text: Für **jede** (auch weitergeleitete) Mail gilt der `text/plain`-Teil, sonst ihr HTML als
+    Text. Grund: Bei Outlook-Weiterleitungen hat die äußere Mail oft nur „Bitte buchen.“ als Text,
+    die innere Rechnung aber nur HTML. Bei einer einzigen Wahl für die ganze Mail ginge der
+    Rechnungstext verloren.
+  - **Ergänzung AGB-PDF:** PDFs, deren Name auf AGB, Widerruf, Datenschutz, Terms, Conditions
+    oder Privacy hinweist, werden übersprungen (Grund `boilerplate`). Sonst entstünde aus jeder
+    Shop-Mail neben der Rechnung ein zweiter, falscher Beleg. Kommt doch einmal eine Rechnung mit
+    so einem Namen, fehlt sie: Dann die Datei per Telegram schicken.
+  - Anhänge sind immer `kind="document"` (Bild oder PDF). Der Typ kommt nur aus dem Inhalt: Ein
+    PDF mit dem Namen `.jpg` bleibt ein PDF, eine `.docx` wird übersprungen (`unsupported`).
+    Dateinamen ohne Pfadanteile.
+  - Alignment: `dkim=pass` zählt nur, wenn `header.d` (sonst die Domain aus `header.i`) gleich
+    der Absender-Domain ist oder eine übergeordnete Domain davon. `dmarc=pass` zählt, wenn
+    `header.from` passt oder fehlt.
 - [ ] **EM2 – Finance ohne Telegram-Nachricht:** `message_ids=()`-Pfade in finance absichern,
   Eingangskarte für Mails, Tests für Text- und Datei-Belege aus Mails.
 - [ ] **EM3 – Poller & Zustand:** `email_messages`-Migration, IMAP-Client hinter einem Protokoll

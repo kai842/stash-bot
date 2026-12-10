@@ -1,0 +1,40 @@
+Delivered-To: stashbot.belege@gmail.com
+Received: by 2002:a05:6a10:1234 with SMTP id abc; Thu, 10 Dec 2026 09:12:01 -0800 (PST)
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@gmail.com header.s=20230601 header.b=AbCdEf12;
+       spf=pass (google.com: domain of anna.beispiel@gmail.com designates 209.85.220.41 as permitted sender) smtp.mailfrom=anna.beispiel@gmail.com;
+       dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=gmail.com
+From: Anna Beispiel <Anna.Beispiel@gmail.com>
+To: stashbot.belege@gmail.com
+Subject: Fwd: Ihre Rechnung Nr. 4711
+Date: Thu, 10 Dec 2026 18:11:58 +0100
+Message-ID: <CAF0wd-4711@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mixed1"
+
+--mixed1
+Content-Type: multipart/alternative; boundary="alt1"
+
+--alt1
+Content-Type: text/plain; charset="UTF-8"
+
+---------- Forwarded message ---------
+Von: Shop Beispiel <rechnung@shop.example>
+Betreff: Ihre Rechnung Nr. 4711
+
+Vielen Dank fuer Ihre Bestellung 4711 ueber 49,90 EUR.
+
+--alt1
+Content-Type: text/html; charset="UTF-8"
+
+<div>---------- Forwarded message ---------<br>Vielen Dank fuer Ihre Bestellung 4711 ueber 49,90 EUR.</div>
+
+--alt1--
+--mixed1
+Content-Type: application/pdf; name="Rechnung_4711.pdf"
+Content-Disposition: attachment; filename="Rechnung_4711.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKJSBSZWNobnVuZyA0
+NzExCnRyYWlsZXIKJSVFT0YK
+--mixed1--

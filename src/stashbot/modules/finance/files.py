@@ -117,18 +117,3 @@ def clear_dir(path: Path, older_than_seconds: float) -> int:
                 entry.unlink()
                 removed += 1
     return removed
-
-
-def sniff_mime(data: bytes) -> str | None:
-    """Content-based type detection for uploads; None = not a supported receipt file."""
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if data.startswith(b"%PDF-"):
-        return "application/pdf"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    if data[4:8] == b"ftyp" and data[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"heif"):
-        return "image/heic"
-    return None

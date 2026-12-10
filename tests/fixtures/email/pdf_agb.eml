@@ -1,0 +1,45 @@
+Delivered-To: stashbot.belege@gmail.com
+Received: by 2002:a05:6a10:1234 with SMTP id abc; Thu, 10 Dec 2026 09:12:01 -0800 (PST)
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@gmail.com header.s=20230601 header.b=AbCdEf12;
+       spf=pass (google.com: domain of anna.beispiel@gmail.com designates 209.85.220.41 as permitted sender) smtp.mailfrom=anna.beispiel@gmail.com;
+       dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=gmail.com
+From: anna.beispiel@gmail.com
+Subject: Fwd: Rechnung und AGB
+Message-ID: <agb-1@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="m"
+
+--m
+Content-Type: text/plain; charset=utf-8
+
+Rechnung anbei.
+--m
+Content-Type: application/pdf; name="Rechnung_2026-118.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKJSBSZWNobnVuZwp0
+cmFpbGVyCiUlRU9GCg==
+--m
+Content-Type: application/pdf; name="AGB_Shop.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKJSBBR0IKdHJhaWxl
+cgolJUVPRgo=
+--m
+Content-Type: application/pdf; name="Widerrufsbelehrung.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKJSBXaWRlcnJ1Zgp0
+cmFpbGVyCiUlRU9GCg==
+--m
+Content-Type: text/calendar; method=REQUEST; name="invite.ics"
+
+BEGIN:VCALENDAR
+END:VCALENDAR
+--m
+Content-Type: application/pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+
+MIJzaWduYXR1cmU=
+--m--

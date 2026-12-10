@@ -1,0 +1,38 @@
+Delivered-To: stashbot.belege@gmail.com
+Received: by 2002:a05:6a10:1234 with SMTP id abc; Thu, 10 Dec 2026 09:12:01 -0800 (PST)
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@gmail.com header.s=20230601 header.b=AbCdEf12;
+       spf=pass (google.com: domain of anna.beispiel@gmail.com designates 209.85.220.41 as permitted sender) smtp.mailfrom=anna.beispiel@gmail.com;
+       dmarc=pass (p=NONE sp=QUARANTINE dis=NONE) header.from=gmail.com
+From: =?UTF-8?Q?Anna_M=C3=BCller?= <anna.beispiel@gmail.com>
+Subject: =?UTF-8?Q?Fwd:_Rechnung_f=C3=BCr_M=C3=B6bel_?=
+ =?UTF-8?Q?Gr=C3=BCn_&_S=C3=B6hne?=
+Message-ID: <umlaut-1@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="m"
+
+--m
+Content-Type: text/plain; charset="iso-8859-1"
+Content-Transfer-Encoding: quoted-printable
+
+Gr=FC=DFe, die M=F6bel-Rechnung.
+--m
+Content-Type: application/octet-stream
+Content-Disposition: attachment;
+ filename*=UTF-8''Rechnung_M%C3%B6bel_Gr%C3%BCn.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKJSBNb2ViZWwKdHJh
+aWxlcgolJUVPRgo=
+--m
+Content-Type: image/jpeg; name="=?UTF-8?Q?Quittung_K=C3=BCche.jpg?="
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKJSBLdWVjaGUKdHJh
+aWxlcgolJUVPRgo=
+--m
+Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document; name="Notiz.docx"
+Content-Transfer-Encoding: base64
+
+UEsDBGRvY3g=
+--m--

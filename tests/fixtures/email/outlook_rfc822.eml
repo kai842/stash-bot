@@ -1,0 +1,40 @@
+Delivered-To: stashbot.belege@gmail.com
+Received: by 2002:a05:6a10:1234 with SMTP id abc; Thu, 10 Dec 2026 09:12:01 -0800 (PST)
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@outlook.example header.s=selector1 header.b=Zz9;
+       spf=pass smtp.mailfrom=anna@outlook.example;
+       dmarc=pass (p=NONE) header.from=outlook.example
+From: Anna <anna@outlook.example>
+Subject: WG: Abschlagsrechnung Dezember
+Message-ID: <AM0PR-outlook-1@outlook.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: text/plain; charset="utf-8"
+
+Bitte buchen.
+--outer
+Content-Type: message/rfc822; name="Abschlagsrechnung Dezember.eml"
+Content-Disposition: attachment
+
+From: Stadtwerke Beispiel <service@stadtwerke.example>
+Subject: Abschlagsrechnung Dezember
+Message-ID: <inner-77@stadtwerke.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="inner"
+
+--inner
+Content-Type: text/html; charset="windows-1252"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><p>Ihr Abschlag f=FCr Dezember: 85,00 =80</p></body></html>
+--inner
+Content-Type: application/pdf; name="Abschlag_12.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKJSBBYnNjaGxhZwp0
+cmFpbGVyCiUlRU9GCg==
+--inner--
+
+--outer--

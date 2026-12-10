@@ -16,8 +16,9 @@ from starlette.datastructures import FormData, UploadFile
 from starlette.responses import FileResponse, Response
 
 from stashbot.ai.usage import UsageRecorder, by_module, combine, usage_label
+from stashbot.core.mime import sniff_mime
 from stashbot.core.money import AmountError, parse_amount
-from stashbot.modules.finance.files import UnsafePathError, sha256_hex, sniff_mime
+from stashbot.modules.finance.files import UnsafePathError, sha256_hex
 from stashbot.modules.finance.models import TYPE_LABELS
 from stashbot.modules.finance.repo import CategoryNameError, clean_category_name
 from stashbot.web.app import CsrfForm, WebState, render, require_session, state

@@ -1,0 +1,16 @@
+Delivered-To: stashbot.belege@gmail.com
+Received: by 2002:a05:6a10:1234 with SMTP id abc; Thu, 10 Dec 2026 09:12:01 -0800 (PST)
+Authentication-Results: mx.google.com;
+       spf=fail smtp.mailfrom=evil.example;
+       dmarc=fail (p=NONE) header.from=gmail.com
+Received: from evil.example (evil.example [203.0.113.9])
+Authentication-Results: mx.google.com;
+       dkim=pass header.d=gmail.com;
+       dmarc=pass header.from=gmail.com
+From: anna.beispiel@gmail.com
+Subject: Rechnung
+Message-ID: <forged-2@evil.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Bitte buchen.
