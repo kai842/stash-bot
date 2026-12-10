@@ -27,9 +27,10 @@ restliche Plan geht von dieser Option aus.
 
 1. **Module sind entkoppelt.** Jedes Modul hat eigene Handler, Services, Tabellen, Speicherpfade
    und Callback-Präfixe. Der Core kennt Module nur über das Interface `StashModule`.
-2. **Vault ist Fail-Closed.** Erkennt der Router `private`, verarbeitet ausschließlich der Vault
-   den Eingang. Schlägt der Vault fehl, gibt es niemals einen Fallback zu `finance`. Die Nachricht
-   bleibt dann im Chat und der User bekommt eine Fehlermeldung.
+2. **Vault ist Fail-Closed.** Im Private-Modus verarbeitet ausschließlich der Vault jeden Eingang.
+   Schlägt der Vault fehl, geht der Eingang niemals an ein anderes Modul. Die Nachricht bleibt
+   dann im Chat und der User bekommt eine Fehlermeldung. Ohne Private-Modus führt kein Weg in
+   den Vault (seit 2026-12-10, `docs/plans/mode-picker.md`).
 3. **Kein Float für Geld.** Beträge sind überall `int`-Cents. Die KI liefert Strings, geparst wird
    über `Decimal`.
 4. **Die KI schlägt vor, der Mensch entscheidet.** KI-Ergebnisse landen nur als Entwurf im Review.
@@ -60,7 +61,8 @@ stash-bot/
 │   │   ├── migrations.py       # Migrationen pro Modul und DB, Tabelle schema_migrations
 │   │   ├── module.py           # StashModule-Protokoll, ModuleRegistry, ModuleContext
 │   │   ├── intake.py           # IntakeItem, Attachment (lazy fetch), IntakeSource-Protokoll
-│   │   ├── router.py           # IntakeRouter + RouteRule (Priorität, Tags, Chat-Modus)
+│   │   ├── router.py           # IntakeRouter (Private-Modus, Eingabe, Antwort, Claim, Auswahl)
+│   │   ├── picker.py           # Modus-Auswahl: intake_pending, Kartentext (nur Art/Anzahl)
 │   │   ├── chat_state.py       # persistente Chat-Modi und wartende Eingaben (mit Ablauf)
 │   │   ├── messages.py         # bot_messages-Zuordnung, geplante Löschungen (Sweeper)
 │   │   ├── access.py           # Whitelist-Prüfung (als Erstes in jedem Handler)
@@ -74,7 +76,7 @@ stash-bot/
 │   │   └── imap/               # (später) IMAP-Poller → IntakeItem, nur Platzhalter-Doku
 │   ├── modules/
 │   │   ├── vault/
-│   │   │   ├── module.py       # VaultModule (Routen #private//private, /private, /done)
+│   │   │   ├── module.py       # VaultModule (Private-Modus: /private, /done)
 │   │   │   ├── crypto.py       # X25519 + HKDF + AES-256-GCM, Argon2id-Key-Wrap
 │   │   │   ├── keyfile.py      # vault.key lesen/schreiben (0600), init/passwd/recovery
 │   │   │   ├── store.py        # Blob-Ablage (atomar), vault.db-Index
@@ -83,7 +85,7 @@ stash-bot/
 │   │   │   ├── cli.py          # stashbot vault init|passwd|recover|list|export|delete|verify
 │   │   │   └── web.py          # APIRouter /vault (Unlock, Galerie, Preview, Download)
 │   │   ├── finance/
-│   │   │   ├── module.py       # FinanceModule (Fallback-Route, Commands, Jobs)
+│   │   │   ├── module.py       # FinanceModule (wählbar in der Auswahl, Commands, Jobs)
 │   │   │   ├── models.py       # Pydantic: Receipt, Transaction, Category, ExtractionResult, Patch
 │   │   │   ├── repo.py         # SQL-Zugriff (receipts, transactions, categories, …)
 │   │   │   ├── intake.py       # Eingang → Inbox-Datei + Receipt(pending) + Karte
@@ -148,6 +150,7 @@ class Attachment(Protocol):
     file_name: str | None
     size: int | None
     async def fetch(self) -> bytearray: ...            # nur in den RAM, nie auf die Platte
+    def descriptor(self) -> dict[str, Any]: ...         # Verweis (file_id), nie Inhalt
 
 @dataclass(frozen=True)
 class IntakeItem:
@@ -155,7 +158,7 @@ class IntakeItem:
     chat_id: int
     message_ids: tuple[int, ...]                         # mehrere bei Alben
     received_at: datetime
-    text: str | None                                     # Text oder Caption ohne Routing-Tag
+    text: str | None                                     # Text oder Caption
     raw_caption: str | None
     attachments: tuple[Attachment, ...]
     media_group_id: str | None
@@ -163,20 +166,20 @@ class IntakeItem:
 
 class BaseModule:                                         # core/module.py, Defaults = No-op
     name: ClassVar[str]                                  # "vault", "finance", später "calendar"
-    tags: ClassVar[frozenset[str]]                       # Routing-Tags, z. B. {"private"}
-    is_fallback: ClassVar[bool]                          # finance in v1
+    pickable: ClassVar[bool]                             # in der Modus-Auswahl (nie vault)
+    pick_label / pick_icon / pick_order: ClassVar        # „💶 Finanzen“, Reihenfolge
     callback_prefixes: ClassVar[frozenset[str]]          # z. B. {"fi", "fr"}
     def migrations(self) -> Sequence[Migration]: ...     # für stashbot.db; eigene DBs in setup()
     async def setup(self, ctx: ModuleContext) -> None: ...
     def commands(self) -> Sequence[CommandSpec]: ...     # Telegram-unabhängig (CommandEvent)
     def jobs(self) -> Sequence[JobSpec]: ...             # z. B. Analyse 06:00, Review 09:00
     async def claims(self, item: IntakeItem) -> bool: ...          # Muster-Regel (§3.2 Schritt 5)
-    async def handle_intake(self, item: IntakeItem) -> None: ...
+    async def handle_intake(self, item: IntakeItem, *, card_message_id: int | None = None) -> None: ...
     async def handle_input(self, state: ChatState, item: IntakeItem) -> None: ...
     async def handle_callback(self, event: CallbackEvent) -> None: ...
     async def on_state_expired(self, state: ChatState) -> None: ...
     def register_cli(self, sub: argparse._SubParsersAction) -> None: ...
-    # (M6) def web_router(self) -> APIRouter | None
+    # Web-Routen sind kein Teil des Interfaces: web/app.py bindet web/finance und web/vault ein.
 ```
 
 Ein neues Modul (z. B. `calendar`) besteht nur aus einer Klasse plus einem Eintrag in
@@ -185,36 +188,34 @@ an denselben Router.
 
 ### 3.2 Routing-Reihenfolge (`IntakeRouter`)
 
-Die erste passende Regel gewinnt. In der Umsetzung (M1) gehen explizite Privatsphäre-Signale
-vor: Ein Tag oder der Private-Modus darf nie von einer wartenden Eingabe oder einer Antwort
-verschluckt werden und so bei Finance landen.
+Geändert am 2026-12-10 (`docs/plans/mode-picker.md`): **keine Routing-Tags und kein
+Finance-Fallback mehr.** Die erste passende Regel gewinnt:
 
-1. **Expliziter Tag** im ersten Token oder `#tag` an beliebiger Stelle. Der Abgleich ignoriert
-   Groß- und Kleinschreibung: `private`, `#private`, `/private[@bot]` → `vault`. Der restliche
-   Text wird der Vault-Titel. Ein bloßes Wort mitten im Satz zählt nicht. (Später z. B.
-   `#termin` → `calendar`.)
-2. **Aktiver Chat-Modus** `vault` (nach `/private`, bis `/done` oder Timeout von standardmäßig
-   10 min, jede Nachricht verlängert ihn). Der Modus liegt in der DB, damit nach einem Neustart
-   nicht plötzlich Fotos bei Finance landen.
-3. **Wartende Eingabe** in `chat_state` (z. B. „neuen Betrag für Beleg 42 eingeben“), nur für
+1. **Private-Modus** (nach `/private`, bis `/done` oder Timeout von standardmäßig 10 min, jede
+   Nachricht verlängert ihn) → `vault`, nur für Telegram-Eingänge. Er gilt für **alles**, auch
+   Antworten, wartende Eingaben und `#n`-Texte – so kann nichts aus dem Modus bei Finance landen.
+   Der Modus liegt in der DB und übersteht einen Neustart.
+2. **Wartende Eingabe** in `chat_state` (z. B. „neuen Betrag für Beleg 42 eingeben“), nur für
    reine Textnachrichten → das Modul, dem diese Eingabe gehört.
-4. **Antwort auf eine Bot-Nachricht** (`reply_to` → `bot_messages`) → das Modul, das diese
+3. **Antwort auf eine Bot-Nachricht** (`reply_to` → `bot_messages`) → das Modul, das diese
    Nachricht geschickt hat (z. B. Freitext-Korrektur auf eine Review-Karte).
-5. **Ein Modul beansprucht den Eingang** (`claims()`), z. B. Text mit `#<Nummer>` während eines
+4. **Ein Modul beansprucht den Eingang** (`claims()`), z. B. Text mit `#<Nummer>` während eines
    offenen Reviews → `finance` als Korrektur.
-6. **Fallback** → `finance` (neuer Beleg).
+5. **Modus-Auswahl:** Der Eingang wird mit Verweisen (Telegram-`file_id`, Caption) in
+   `intake_pending` gespeichert – ohne Download, ohne KI. Die Karte „📥 1 Foto – wohin damit?“
+   zeigt nur Art und Anzahl und bietet die Module mit `pickable = True` an (Finanzen, später
+   Termin; **nie den Vault**) plus `🗑️ Verwerfen`. Callbacks `in:m:<id>:<modul>` / `in:d:<id>`
+   sind idempotent. Nach der Wahl wird `item_json` geleert (`secure_delete`, WAL-Checkpoint),
+   das Modul bekommt den Eingang genau einmal und macht die Karte zu seiner eigenen.
 
 Wirft ein Modul eine Exception, meldet der Dispatcher den Fehler im Chat, leitet aber **nie**
 an ein anderes Modul weiter.
 
 **Album-Collector:** Telegram hängt die Caption nur an *ein* Foto eines Albums. Der Collector
 sammelt deshalb alle Updates mit derselben `media_group_id` (Debounce 1,5 s) und routet die
-Gruppe *als Ganzes*. Steht `#private` an irgendeinem Element, geht das ganze Album in den Vault.
-Beim Routing wird keine Datei heruntergeladen.
+Gruppe *als Ganzes* (eine Auswahl-Karte). Beim Routing wird keine Datei heruntergeladen.
 
-**Absichtlich so gewählt:** Eine Fehl-Zuordnung landet eher im Vault, wo keine KI läuft, als bei
-Finance. Bearbeitete Nachrichten (`edited_message`) routen wir nicht neu, das steht in der
-Dokumentation.
+Bearbeitete Nachrichten (`edited_message`) routen wir nicht neu, das steht in der Dokumentation.
 
 ---
 
@@ -261,7 +262,19 @@ CREATE TABLE web_sessions (
 CREATE TABLE auth_attempts (                    -- Rate-Limit Login + Vault-Unlock
   scope TEXT NOT NULL, client TEXT NOT NULL, at TEXT NOT NULL, success INTEGER NOT NULL);
 CREATE INDEX ix_auth_attempts ON auth_attempts(scope, client, at);
+
+CREATE TABLE intake_pending (                   -- Modus-Auswahl (core v2)
+  id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL,
+  message_ids TEXT NOT NULL,                     -- JSON
+  card_message_id INTEGER,                       -- die Auswahl-Karte
+  item_json TEXT,                                -- Verweise + Caption, nie Dateiinhalte
+  status TEXT NOT NULL CHECK (status IN ('open','chosen','discarded')),
+  chosen_module TEXT, created_at TEXT NOT NULL, decided_at TEXT,
+  CHECK (status = 'open' OR item_json IS NULL)); -- nach der Entscheidung geleert
 ```
+
+Alle Verbindungen setzen zusätzlich `PRAGMA secure_delete=ON`, damit geleerte Inhalte (z. B.
+`item_json`) nicht in der Datei zurückbleiben.
 
 ### 4.2 `stashbot.db` – Finance
 
@@ -439,10 +452,11 @@ entschlüsselt die Web-App die Metadaten im RAM, um sie zu sortieren und anzuzei
                 └──── 🔁 „Erneut analysieren“ ───── analysis_failed ──✅ (manuell ausgefüllt)──→ confirmed
 ```
 
-- **Phase A (Eingang):** Datei herunterladen → `data/finance/inbox/` (atomar über
-  `tmp` + `rename`, `0600`) → SHA-256 berechnen → `receipts(pending)` + `attachments(inbox)` →
-  Eingangskarte schicken. Ist der SHA-256 schon bekannt, erscheint „⚠️ Gleicher Beleg wurde schon
-  am … erfasst“ mit `🗑️`.
+- **Phase A (Eingang, nach `💶 Finanzen` in der Modus-Auswahl):** Datei herunterladen →
+  `data/finance/inbox/` (atomar über `tmp` + `rename`, `0600`) → SHA-256 berechnen →
+  `receipts(pending)` + `attachments(inbox)` → Eingangskarte zeigen (die Auswahl-Karte wird dazu
+  bearbeitet). Ist der SHA-256 schon bekannt, erscheint „⚠️ Gleicher Beleg wurde schon am …
+  erfasst“ mit `🗑️`.
 - **Eingangskarte** (Callbacks `fi:<op>:<receipt_id>[:<arg>]`):
   - Zeile 1: `💸 Ausgabe ✓` | `💰 Einnahme` (`fi:t:42`)
   - Kategorien: 3 pro Zeile, gefiltert nach Typ, sortiert nach Nutzungshäufigkeit, mit
@@ -951,6 +965,10 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
   Anleitung für `tailscale serve`, README (Einrichtung, BotFather, Gemini Paid Tier, Backup und
   Restore, Grenzen des Vaults), Probe-Installation auf dem Server.
 
-**Später (nur vorbereitet):** Modus-Auswahl statt Finance-Fallback (Plan: `docs/plans/mode-picker.md`, zuerst), IMAP-Quelle (Plan: `docs/plans/email-intake.md`), Modul `calendar` (`#termin` → Google Calendar, Plan: `docs/plans/calendar.md`),
+**Nach v1:** Modus-Auswahl statt Finance-Fallback (`docs/plans/mode-picker.md`, umgesetzt
+2026-12-10), Modul `calendar` (Termine → Google Calendar, `docs/plans/calendar.md`),
+IMAP-Quelle (`docs/plans/email-intake.md`).
+
+**Später (nur vorbereitet):**
 `notes` und `bookmarks`, wiederkehrende Buchungen (`recurring_rules` → `projected`), Konten und
 Umbuchungen, Bank-Import (CSV/CAMT), EZB-Kurse, Album als ein Beleg mit mehreren Seiten.

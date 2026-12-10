@@ -313,8 +313,11 @@ async def test_real_vault_and_finance_together(
     await dispatcher.setup()
     try:
         secret = FakeAttachment(b"SECRET-PHOTO", size=12)
-        await dispatcher.handle_item(make_item("#private", message_id=10, attachments=[secret]))
-        await deliver(dispatcher, make_item("Rewe", message_id=11, attachments=[PHOTO]))
+        await dispatcher.handle_command(CommandEvent(1, 9, "private", "", clock.now()))
+        await dispatcher.handle_item(make_item("Pass", message_id=10, attachments=[secret]))
+        await dispatcher.handle_command(CommandEvent(1, 11, "done", "", clock.now()))
+        await deliver(dispatcher, make_item("Rewe", message_id=12, attachments=[PHOTO]))
+        assert len(await vault._store.records()) == 1  # type: ignore[union-attr]
         assert await finance.repo.receipt(2) is None
         receipt = await finance.repo.receipt(1)
         assert receipt is not None and receipt.caption_text == "Rewe"

@@ -3,12 +3,16 @@
 Dein privater digitaler Eingang: Du schickst dem Telegram-Bot Fotos, Dokumente oder Text, und
 er legt sie ab.
 
-- **Private Vault:** Nachrichten mit `#private` oder im Private-Modus (`/private`) werden
-  verschlüsselt abgelegt und danach aus dem Chat gelöscht. Hier ist keine KI beteiligt. Nur du
-  kannst sie mit deiner Passphrase wieder öffnen, in der Web-App oder auf der Kommandozeile.
-- **Finance:** Alles andere gilt als Beleg (Kassenbon, Rechnung, Flohmarkt-Foto). Einmal am Tag
-  liest Gemini die Belege im Batch aus, um 09:00 bekommst du eine Review-Runde. Erst deine
-  Bestätigung macht daraus eine Buchung. Fehlt der Preis, fragt der Bot danach.
+- **Modus-Auswahl:** Nach dem Senden fragt der Bot „wohin damit?“ und du tippst auf
+  **💶 Finanzen** (später auch **📅 Termin**) oder **🗑️ Verwerfen**. Vorher wird nichts
+  heruntergeladen und nichts analysiert.
+- **Private Vault:** Nur im Private-Modus (`/private` … `/done`): Alles, was du dann schickst,
+  wird verschlüsselt abgelegt und danach aus dem Chat gelöscht. Hier ist keine KI beteiligt. Nur
+  du kannst es mit deiner Passphrase wieder öffnen, in der Web-App oder auf der Kommandozeile.
+  Ohne Private-Modus führt kein Weg in den Vault, so gibt es keine Fehlzuordnungen.
+- **Finanzen:** Belege (Kassenbon, Rechnung, Flohmarkt-Foto). Einmal am Tag liest Gemini die
+  Belege im Batch aus, um 09:00 bekommst du eine Review-Runde. Erst deine Bestätigung macht
+  daraus eine Buchung. Fehlt der Preis, fragt der Bot danach.
 - **Web-App (PWA):** Übersicht, Buchungen, Kategorien, CSV-Export, Kosten, dazu der Vault mit
   Galerie. Sie ist nur in deinem Tailnet erreichbar (`tailscale serve`).
 
@@ -257,10 +261,16 @@ Nach 5 Fehlversuchen ist der Login 15 Minuten gesperrt.
 
 | Was du schickst | Was passiert |
 |---|---|
-| Foto, PDF, Bild ohne Tag | **Finance:** Beleg landet in der Inbox. Analyse morgens um 06:00, Review um 09:00 |
-| Nachricht mit `#private` (Caption oder Text) | **Vault:** verschlüsselt ablegen, Nachricht aus dem Chat löschen |
-| `/private` | Private-Modus für 10 Minuten: alles geht in den Vault, bis `/done` |
-| `/private <Text>` | Notiz direkt in den Vault |
+| Foto, PDF, Bild, Album oder Text | Karte „📥 1 Foto – wohin damit?“ mit **💶 Finanzen** und **🗑️ Verwerfen**. Die Karte zeigt weder Text noch Dateinamen. Bis du wählst, lädt der Bot nichts herunter |
+| … dann **💶 Finanzen** | Die Karte wird zur Beleg-Karte (Ausgabe/Einnahme, Kategorie, Betrag). Analyse morgens um 06:00, Review um 09:00 |
+| … dann **🗑️ Verwerfen** | Die Karte verschwindet, deine Nachricht bleibt im Chat |
+| `/private` | Private-Modus (10 Minuten, jede Nachricht verlängert ihn, `/done` beendet ihn): **alles** geht verschlüsselt in den Vault und verschwindet aus dem Chat, auch Antworten auf Karten |
+| `/private <Text>` | Private-Modus an und den Text gleich als Notiz in den Vault |
+
+Die Wahl ist endgültig: Ein zweiter Tipp bewirkt nichts. Einen falsch zugeordneten Beleg
+verwirfst du in seiner Karte (🗑️). Auswahl-Karten verfallen nicht; auch nach einem Neustart
+kannst du noch wählen. `#private` hat keine Sonderbedeutung mehr: Sensibles nur im
+Private-Modus schicken.
 
 Weitere Befehle: `/review` (Review jetzt), `/analyze now` (Belege sofort analysieren, zum
 Standardpreis), `/cat` (Kategorien), `/usage` (KI-Kosten), `/cancel`, `/help`.
@@ -275,9 +285,11 @@ Standardpreis), `/cat` (Kategorien), `/usage` (KI-Kosten), `/cancel`, `/help`.
 
 Korrekturen kannst du auch als **Antwort** auf die Karte schreiben, z. B. „das war 12,90 und
 Kategorie Drogerie“, oder mit Nummer: „#3 Betrag 4,50“. Ohne Betrag wird nichts gebucht.
+Solche Antworten und `#n`-Korrekturen kommen ohne Rückfrage an – außer im Private-Modus, dann
+landen auch sie im Vault.
 
 **Wenn der Vault-Upload scheitert** (z. B. Datei über 20 MB), bleibt deine Nachricht stehen und
-du bekommst eine Meldung. Sie wird nie an Finance weitergereicht.
+du bekommst eine Meldung. Sie wird nie an Finanzen weitergereicht.
 
 ### Web-App
 
@@ -298,7 +310,7 @@ Für Dokumente, die **niemand außer dir** sehen soll (Ausweis-, Pass- oder Kart
 Gesundheitsunterlagen), gibt es einen zweiten Weg in den Vault: **Web-App → Vault → ⬆ Hochladen**
 (`/vault/upload`).
 
-|  | Telegram (`/private`, `#private`) | Web-App-Upload |
+|  | Telegram (Private-Modus) | Web-App-Upload |
 |---|---|---|
 | Wer sieht die Datei unterwegs? | **Telegram** (Bot-Chats sind nicht Ende-zu-Ende-verschlüsselt), dazu Benachrichtigungen und Chat-Backups am Handy | **Niemand**: HTTPS über dein Tailnet direkt zum Server |
 | Verschlüsselung | auf dem Server, im RAM | auf dem Server, im RAM (gleiches Verfahren) |

@@ -42,9 +42,9 @@ async def test_photo_picks_largest(store: BotMessageStore) -> None:
         PhotoSize("small", "u1", 90, 90, file_size=1000),
         PhotoSize("big", "u2", 1280, 960, file_size=200_000),
     )
-    item = await message_to_item(_msg(photo=photos, caption=" #private Pass "), BOT, store)
+    item = await message_to_item(_msg(photo=photos, caption=" dm Einkauf "), BOT, store)
     assert item is not None
-    assert item.text == "#private Pass"
+    assert item.text == "dm Einkauf"
     (att,) = item.attachments
     assert (att.kind, att.mime, att.size) == ("photo", "image/jpeg", 200_000)
 
@@ -79,11 +79,11 @@ async def test_reply_resolved(store: BotMessageStore) -> None:
 
 def test_merge_album_caption_on_second_photo() -> None:
     a = make_item(None, message_id=11, media_group_id="g")
-    b = make_item("#private", message_id=12, media_group_id="g")
+    b = make_item("Urlaub", message_id=12, media_group_id="g")
     c = make_item(None, message_id=10, media_group_id="g")
     merged = merge_album([a, b, c])
     assert merged.message_ids == (10, 11, 12)
-    assert merged.text == "#private"
+    assert merged.text == "Urlaub"
 
 
 async def test_album_collector_debounce() -> None:
@@ -97,11 +97,11 @@ async def test_album_collector_debounce() -> None:
     assert len(emitted) == 1
     await collector.add(make_item(None, message_id=2, media_group_id="g"))
     await asyncio.sleep(0.02)
-    await collector.add(make_item("#private", message_id=3, media_group_id="g"))
+    await collector.add(make_item("Urlaub", message_id=3, media_group_id="g"))
     assert len(emitted) == 1  # still waiting for the album
     await asyncio.sleep(0.1)
     assert len(emitted) == 2
-    assert emitted[1].message_ids == (2, 3) and emitted[1].text == "#private"
+    assert emitted[1].message_ids == (2, 3) and emitted[1].text == "Urlaub"
     assert collector.pending_groups == 0
 
 

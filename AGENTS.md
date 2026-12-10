@@ -14,7 +14,7 @@ PWA).
 
 | # | Regel |
 |---|-------|
-| 1 | **Vault ist Fail-Closed.** Geroutete Vault-Eingänge gehen nie an ein anderes Modul, auch nicht bei Fehlern. Bei einem Fehler bleibt die Nachricht im Chat und der User bekommt eine Meldung. |
+| 1 | **Vault ist Fail-Closed.** Eingänge im Private-Modus gehen nie an ein anderes Modul, auch nicht bei Fehlern. Bei einem Fehler bleibt die Nachricht im Chat und der User bekommt eine Meldung. |
 | 2 | **Keine KI und keine externe API im Vault.** Das Vault-Modul importiert weder `stashbot.modules.finance` noch `google.genai` noch irgendeinen LLM-Client. |
 | 3 | **Kein Klartext des Vaults auf der Platte.** Download nur in den RAM (`bytearray`), Verschlüsselung vor dem ersten Schreibvorgang, Thumbnails im RAM. Die einzige Ausnahme ist `stashbot vault export`, und auch dann nur mit Warnung. |
 | 4 | **Der Bot-Prozess kennt den Private Key des Vaults nicht.** Er verschlüsselt nur mit dem Public Key. Entschlüsseln dürfen ausschließlich die Web-App nach dem Unlock und die CLI. |
@@ -23,12 +23,15 @@ PWA).
 | 7 | **Die KI schlägt nur vor.** Eine Transaktion entsteht ausschließlich durch eine Bestätigung des Users, und niemals ohne Betrag. Freitext-Korrekturen werden als validierter Patch angewendet. |
 | 8 | **Access-Check zuerst.** In jedem Telegram-Handler (Befehl, Nachricht, Callback) wird zuerst `allowed_chat_ids` geprüft. Unbekannte Chats bekommen keine Antwort. |
 | 9 | **Keine Secrets oder Inhalte im Log.** Alle Secrets sind `SecretStr` und beim Log-Filter registriert. Der Vault loggt nur Item-IDs, `ai_usage` speichert nur Zahlen. |
-| 10 | **Jeder Zustand liegt in SQLite.** Chat-Modi, wartende Eingaben, geplante Löschungen und Batch-Jobs überstehen einen Neustart. Callbacks sind idempotent. |
+| 10 | **Jeder Zustand liegt in SQLite.** Chat-Modi, wartende Eingaben, offene Modus-Auswahlen, geplante Löschungen und Batch-Jobs überstehen einen Neustart. Callbacks sind idempotent. |
+| 11 | **Vault nur über den Private-Modus.** Telegram-Eingänge erreichen den Vault ausschließlich, solange der Private-Modus aktiv ist; dann bekommt er alles. Es gibt keine Routing-Tags, und die Modus-Auswahl hat nie einen Vault-Button (`pickable = False`). E-Mails kommen nie in den Vault. |
+| 12 | **Vor der Modus-Auswahl passiert nichts.** Kein Download, keine Datei auf der Platte, keine KI. Die Auswahl-Karte zeigt nur Art und Anzahl, nie Caption oder Dateinamen. `intake_pending.item_json` enthält nur Verweise und wird nach der Entscheidung geleert. |
 
 ## 3. Telegram-Limits
 
 - `callback_data` darf **höchstens 64 UTF-8-Bytes** lang sein. Format: `<präfix>:<op>:<id>[:<arg>]`
-  (`fi:` Eingangskarte, `fr:` Review). Der Codec prüft die Länge.
+  (`in:` Modus-Auswahl – im Core reserviert, `fi:` Eingangskarte, `fr:` Review). Der Codec prüft
+  die Länge.
 - Text höchstens 4096 Zeichen, Captions höchstens 1024 Zeichen.
 - Bot-API-Downloads höchstens 20 MB. `delete_message` funktioniert nur bis 48 h nach dem Senden.
 - `JobQueue.run_repeating` nie mit `first=0` aufrufen.
@@ -41,7 +44,7 @@ Python ≥ 3.12, `python-telegram-bot[job-queue]` ≥ 22 (Long-Polling), `pydant
 
 ## 5. Arbeitsweise
 
-1. Arbeite meilensteinweise nach `PLAN.md` §12.
+1. Arbeite meilensteinweise nach `PLAN.md` §12 bzw. den Plänen in `docs/plans/`.
 2. Nach jedem Meilenstein müssen diese Befehle fehlerfrei laufen:
    ```bash
    .venv/bin/pytest -q
@@ -51,4 +54,4 @@ Python ≥ 3.12, `python-telegram-bot[job-queue]` ≥ 22 (Long-Polling), `pydant
    ```
 3. Alle Tests laufen **offline**, ohne echte Telegram- oder Gemini-Keys. Dafür gibt es Fakes
    für Bot, LLM-Client und Uhr.
-4. Danach committen und die Checkbox in `PLAN.md` abhaken.
+4. Danach committen, pushen und die Checkbox im jeweiligen Plan abhaken.

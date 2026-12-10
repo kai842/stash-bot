@@ -496,7 +496,7 @@ class FinanceModule(BaseModule):
             CommandSpec("usage", "KI-Verbrauch und Kosten", self._cmd_usage),
         ]
 
-    # --- analysis (M4) -------------------------------------------------------------------------
+    # --- analysis -------------------------------------------------------------------------------
 
     def jobs(self) -> Sequence[JobSpec]:
         settings = self.ctx.settings
