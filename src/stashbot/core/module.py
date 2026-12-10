@@ -89,9 +89,7 @@ class BaseModule:
     """Default no-op implementation of the module interface."""
 
     name: ClassVar[str]
-    # Routing tags such as {"private"}; matched as `tag`, `#tag` or `/tag` (PLAN.md §3.2).
-    tags: ClassVar[frozenset[str]] = frozenset()
-    # Offered in the mode picker ("wohin damit?") for items without an explicit signal.
+    # Offered in the mode picker ("wohin damit?"). Never the vault (only its private mode).
     pickable: ClassVar[bool] = False
     pick_label: ClassVar[str] = ""
     pick_icon: ClassVar[str] = ""
@@ -131,7 +129,9 @@ class BaseModule:
         """Pattern rule (§3.2 step 5): claim an untagged item, e.g. "#2 Betrag 14,50"."""
         return False
 
-    async def handle_intake(self, item: IntakeItem) -> None:
+    async def handle_intake(self, item: IntakeItem, *, card_message_id: int | None = None) -> None:
+        """A new item. ``card_message_id`` is the mode-picker card the module may edit into its
+        own card; a module that does not reuse it must delete it."""
         raise NotImplementedError(f"Modul {self.name} nimmt keine Eingänge an")
 
     async def handle_input(self, state: ChatState, item: IntakeItem) -> None:

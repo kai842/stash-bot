@@ -33,12 +33,14 @@ async def _dispatcher(
 
 
 async def test_items_reach_modules(core_db: Database, clock: FrozenClock) -> None:
-    vault = RecordingModule("vault", tags=frozenset({"private"}))
+    vault = RecordingModule("vault")
     finance = RecordingModule("finance", pickable=True)
     dispatcher, _ = await _dispatcher(core_db, clock, vault, finance)
-    await dispatcher.handle_item(make_item("#private", attachments=[FakeAttachment()]))
+    await dispatcher.ctx.chat_state.set(1, "mode", "vault", timedelta(minutes=10))
+    await dispatcher.handle_item(make_item("Pass", attachments=[FakeAttachment()]))
+    await dispatcher.ctx.chat_state.clear(1, "mode")
     await deliver(dispatcher, make_item("Rewe 3,20"))
-    assert len(vault.intakes) == 1 and vault.intakes[0].text is None
+    assert len(vault.intakes) == 1 and vault.intakes[0].text == "Pass"
     assert [i.text for i in finance.intakes] == ["Rewe 3,20"]
 
 
@@ -54,10 +56,11 @@ async def test_pending_input_goes_to_handle_input(core_db: Database, clock: Froz
 
 
 async def test_module_error_is_not_rerouted(core_db: Database, clock: FrozenClock) -> None:
-    vault = RecordingModule("vault", tags=frozenset({"private"}), fail=True)
+    vault = RecordingModule("vault", fail=True)
     finance = RecordingModule("finance", pickable=True)
     dispatcher, harness = await _dispatcher(core_db, clock, vault, finance)
-    await dispatcher.handle_item(make_item("#private", attachments=[FakeAttachment()]))
+    await dispatcher.ctx.chat_state.set(1, "mode", "vault", timedelta(minutes=10))
+    await dispatcher.handle_item(make_item(None, attachments=[FakeAttachment()]))
     assert finance.intakes == []  # fail-closed: never falls through to finance
     assert harness.messenger.texts == [ERROR_TEXT]  # type: ignore[attr-defined]
 
@@ -69,19 +72,23 @@ async def test_no_module(core_db: Database, clock: FrozenClock) -> None:
 
 
 async def test_commands(core_db: Database, clock: FrozenClock) -> None:
-    vault = RecordingModule("vault", tags=frozenset({"private"}), commands=["private"])
-    dispatcher, harness = await _dispatcher(core_db, clock, vault)
+    vault = RecordingModule("vault", commands=["private"])
+    finance = RecordingModule("finance", pickable=True)
+    finance.pick_icon = "💶"  # type: ignore[misc]
+    finance.pick_label = "Finanzen"  # type: ignore[misc]
+    dispatcher, harness = await _dispatcher(core_db, clock, vault, finance)
     await dispatcher.handle_command(_cmd("PRIVATE", "notiz"))
     assert [(e.command, e.args) for e in vault.command_events] == [("PRIVATE", "notiz")]
     await dispatcher.handle_command(_cmd("help"))
     help_text = harness.messenger.texts[-1]  # type: ignore[attr-defined]
-    assert "/private" in help_text and "#private" in help_text and "/start" not in help_text
+    assert "/private" in help_text and "/start" not in help_text
+    assert "#private" not in help_text and "💶 Finanzen" in help_text
     await dispatcher.handle_command(_cmd("nope"))
     assert "Unbekannter Befehl" in harness.messenger.texts[-1]  # type: ignore[attr-defined]
 
 
 async def test_cancel_clears_state_and_notifies(core_db: Database, clock: FrozenClock) -> None:
-    vault = RecordingModule("vault", tags=frozenset({"private"}))
+    vault = RecordingModule("vault")
     dispatcher, harness = await _dispatcher(core_db, clock, vault)
     await dispatcher.ctx.chat_state.set(1, "mode", "vault", timedelta(minutes=10))
     await dispatcher.handle_command(_cmd("cancel"))
@@ -113,6 +120,8 @@ async def test_duplicate_registration(core_db: Database, clock: FrozenClock) -> 
             ],
             harness.ctx,
         )
+    with pytest.raises(DuplicateRegistrationError):  # "in" belongs to the mode picker
+        Dispatcher([RecordingModule("a", prefixes=frozenset({"in"}))], harness.ctx)
 
 
 async def test_core_jobs(core_db: Database, clock: FrozenClock) -> None:

@@ -135,13 +135,13 @@ async def test_album_gives_one_receipt_per_photo(env: Env) -> None:
     await deliver(env.dispatcher, item)
     r1, r2 = await env.receipt(1), await env.receipt(2)
     assert r1.media_group_id == r2.media_group_id == "g"
-    assert len(env.messenger.sent) == 3  # mode picker card + one card per photo
+    assert len(env.messenger.sent) == 2  # the picker card became card 1, card 2 is new
 
 
 async def test_unsupported_document(env: Env) -> None:
     doc = FakeAttachment(b"PK", kind="document", mime="application/zip", file_name="x.zip")
     await deliver(env.dispatcher, make_item(None, attachments=[doc]))
-    assert env.messenger.texts == ["📥 1 Dokument – wohin damit?", UNSUPPORTED]
+    assert env.messenger.texts == [UNSUPPORTED]  # the picker card now says so
     assert await env.finance.repo.receipt(1) is None
 
 

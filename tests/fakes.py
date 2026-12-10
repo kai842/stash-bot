@@ -64,6 +64,9 @@ class FakeMessenger:
         self, chat_id: int, message_id: int, text: str, *, keyboard: Keyboard | None = None
     ) -> None:
         self.edits.append((chat_id, message_id, text, keyboard))
+        for msg in self.sent:  # the chat now shows the edited version
+            if (msg.chat_id, msg.message_id) == (chat_id, message_id):
+                msg.text, msg.keyboard = text, keyboard
 
     async def delete_message(self, chat_id: int, message_id: int) -> DeleteOutcome:
         queue = self.delete_outcomes.get(message_id)
@@ -170,7 +173,6 @@ class RecordingModule(BaseModule):
         self,
         name: str = "rec",
         *,
-        tags: frozenset[str] = frozenset(),
         pickable: bool = False,
         pick_order: int = 100,
         prefixes: frozenset[str] = frozenset(),
@@ -180,7 +182,6 @@ class RecordingModule(BaseModule):
     ) -> None:
         super().__init__()
         self.name = name  # type: ignore[misc]
-        self.tags = tags  # type: ignore[misc]
         self.pickable = pickable  # type: ignore[misc]
         self.pick_label = name  # type: ignore[misc]
         self.pick_order = pick_order  # type: ignore[misc]
@@ -189,6 +190,7 @@ class RecordingModule(BaseModule):
         self._claim_text = claim_text
         self._fail = fail
         self.intakes: list[IntakeItem] = []
+        self.cards: list[int | None] = []  # card_message_id per intake
         self.inputs: list[tuple[ChatState, IntakeItem]] = []
         self.callbacks: list[CallbackEvent] = []
         self.command_events: list[CommandEvent] = []
@@ -203,10 +205,11 @@ class RecordingModule(BaseModule):
     async def claims(self, item: IntakeItem) -> bool:
         return self._claim_text is not None and (item.text or "").startswith(self._claim_text)
 
-    async def handle_intake(self, item: IntakeItem) -> None:
+    async def handle_intake(self, item: IntakeItem, *, card_message_id: int | None = None) -> None:
         if self._fail:
             raise RuntimeError("module failure")
         self.intakes.append(item)
+        self.cards.append(card_message_id)
 
     async def handle_input(self, state: ChatState, item: IntakeItem) -> None:
         self.inputs.append((state, item))

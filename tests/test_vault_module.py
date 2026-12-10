@@ -12,6 +12,7 @@ from stashbot.clock import FrozenClock
 from stashbot.config import Settings, StorageSettings
 from stashbot.core.db import Database
 from stashbot.core.dispatch import Dispatcher
+from stashbot.core.intake import BotMessageRef, IntakeItem
 from stashbot.core.messenger import DeleteOutcome
 from stashbot.core.module import CommandEvent
 from stashbot.modules.vault.keyfile import init_vault, read_keyfile
@@ -51,6 +52,13 @@ class VaultEnv:
         key = read_keyfile(self.settings.storage.vault_key_path).unlock(PASSPHRASE)
         return VaultReader(self.vault._store, key)  # type: ignore[arg-type]
 
+    async def private(self, item: IntakeItem) -> None:
+        """Send an item while the private mode is on (the only way into the vault)."""
+        await self.dispatcher.ctx.chat_state.set(
+            item.chat_id, "mode", "vault", timedelta(minutes=10)
+        )
+        await self.dispatcher.handle_item(item)
+
     async def sweep(self, clock: FrozenClock, seconds: float = 60) -> None:
         clock.advance(seconds=seconds)
         await self.dispatcher.ctx.deletions.sweep(self.messenger)
@@ -87,11 +95,11 @@ def _all_bytes(root: Path) -> bytes:
 async def test_tagged_photo_stored_and_chat_cleaned(env: VaultEnv, clock: FrozenClock) -> None:
     photo = jpeg_bytes()
     item = make_item(
-        "#private Personalausweis",
+        "Personalausweis",
         message_id=10,
         attachments=[FakeAttachment(photo, size=len(photo))],
     )
-    await env.dispatcher.handle_item(item)
+    await env.private(item)
 
     assert env.finance.intakes == []
     assert env.messenger.deleted == [(1, 10)]  # original deleted right away
@@ -125,8 +133,8 @@ async def test_no_plaintext_on_disk_and_in_log(
         file_name="Befund-Mueller.pdf",
         size=len(MARKER) * 10,
     )
-    await env.dispatcher.handle_item(make_item("#private Arztbrief Dr. Geheim", attachments=[doc]))
-    await env.dispatcher.handle_item(make_item("#private " + MARKER.decode(), message_id=11))
+    await env.private(make_item("Arztbrief Dr. Geheim", attachments=[doc]))
+    await env.private(make_item(MARKER.decode(), message_id=11))
     on_disk = _all_bytes(env.data_dir)
     for secret in (MARKER, b"Befund-Mueller", b"Arztbrief", b"Dr. Geheim"):
         assert secret not in on_disk
@@ -142,7 +150,7 @@ async def test_no_plaintext_on_disk_and_in_log(
 
 
 async def test_text_message_content(env: VaultEnv) -> None:
-    await env.dispatcher.handle_item(make_item("private: PIN Tresor 1234"))
+    await env.private(make_item("PIN Tresor 1234"))
     (entry,) = await (await env.reader()).entries()
     meta, content = await (await env.reader()).content(entry.record)
     assert content == b"PIN Tresor 1234"
@@ -151,13 +159,13 @@ async def test_text_message_content(env: VaultEnv) -> None:
 
 async def test_album_with_caption_on_one_photo(env: VaultEnv) -> None:
     item = make_item(
-        "#private",
+        None,
         message_id=10,
         media_group_id="g",
         attachments=[FakeAttachment(b"a", size=1), FakeAttachment(b"b", size=1)],
     )
     item = replace(item, message_ids=(10, 11))
-    await env.dispatcher.handle_item(item)
+    await env.private(item)
     entries = await (await env.reader()).entries()
     assert sorted(e.meta.album_index for e in entries if e.meta) == [0, 1]  # type: ignore[type-var]
     assert env.messenger.deleted == [(1, 10), (1, 11)]
@@ -167,7 +175,7 @@ async def test_album_with_caption_on_one_photo(env: VaultEnv) -> None:
 async def test_failure_is_fail_closed(env: VaultEnv) -> None:
     good = FakeAttachment(b"ok", size=2)
     bad = FakeAttachment(fetch_error=ConnectionError("network down"))
-    await env.dispatcher.handle_item(make_item("#private", attachments=[good, bad]))
+    await env.private(make_item(None, attachments=[good, bad]))
     assert env.finance.intakes == []  # never falls through to finance
     assert env.messenger.deleted == []  # original stays in the chat
     assert env.messenger.texts == [ERR_GENERIC]
@@ -177,10 +185,10 @@ async def test_failure_is_fail_closed(env: VaultEnv) -> None:
 
 async def test_size_checks(env: VaultEnv) -> None:
     too_big = FakeAttachment(fetch_error=AssertionError("must not download"), size=21 * 1024 * 1024)
-    await env.dispatcher.handle_item(make_item("#private", attachments=[too_big]))
+    await env.private(make_item(None, attachments=[too_big]))
     assert "Zu groß" in env.messenger.texts[-1]
     truncated = FakeAttachment(b"abc", size=10)
-    await env.dispatcher.handle_item(make_item("#private", attachments=[truncated]))
+    await env.private(make_item(None, attachments=[truncated]))
     assert env.messenger.texts[-1] == ERR_GENERIC
     assert env.messenger.deleted == []
 
@@ -188,7 +196,7 @@ async def test_size_checks(env: VaultEnv) -> None:
 async def test_not_initialized(core_db: Database, clock: FrozenClock, tmp_path: Path) -> None:
     env = await _env(core_db, clock, tmp_path, init=False)
     try:
-        await env.dispatcher.handle_item(make_item("#private", attachments=[FakeAttachment()]))
+        await env.private(make_item(None, attachments=[FakeAttachment()]))
         assert env.messenger.texts == [ERR_NOT_INITIALIZED]
         assert env.messenger.deleted == [] and env.finance.intakes == []
     finally:
@@ -197,13 +205,13 @@ async def test_not_initialized(core_db: Database, clock: FrozenClock, tmp_path: 
 
 async def test_delete_retry_and_too_old(env: VaultEnv, clock: FrozenClock) -> None:
     env.messenger.delete_outcomes[10] = [DeleteOutcome.RETRY]
-    await env.dispatcher.handle_item(make_item("#private x", message_id=10))
+    await env.private(make_item("x", message_id=10))
     assert (1, 10) not in env.messenger.deleted
     await env.sweep(clock, seconds=20)
     assert (1, 10) in env.messenger.deleted
 
     env.messenger.delete_outcomes[20] = [DeleteOutcome.TOO_OLD]
-    await env.dispatcher.handle_item(make_item("#private y", message_id=20))
+    await env.private(make_item("y", message_id=20))
     assert MANUAL_DELETE in env.messenger.texts
 
 
@@ -242,11 +250,30 @@ async def test_private_mode_timeout(env: VaultEnv, clock: FrozenClock) -> None:
     assert len(env.finance.intakes) == 1
 
 
-async def test_bare_tag_activates_mode(env: VaultEnv) -> None:
-    await env.dispatcher.handle_item(make_item("#private"))
-    state = await env.dispatcher.ctx.chat_state.get(1, "mode")
-    assert state is not None and state.module == "vault"
+async def test_hashtag_is_no_way_into_the_vault(env: VaultEnv) -> None:
+    """Without the private mode nothing reaches the vault – not even with "#private"."""
+    for text in ("#private", "#private Pass", "private: PIN 1234", "/private"):
+        await env.dispatcher.handle_item(make_item(text, attachments=[FakeAttachment()]))
     assert await env.vault._store.records() == []  # type: ignore[union-attr]
+    assert await env.dispatcher.ctx.chat_state.get(1, "mode") is None
+    assert env.messenger.deleted == []
+    cards = env.messenger.sent
+    assert len(cards) == 4 and all(c.text == "📥 1 Foto – wohin damit?" for c in cards)
+    buttons = [b.callback_data or "" for c in cards for row in c.keyboard or [] for b in row]
+    assert not any(b.endswith(":vault") for b in buttons)
+
+
+async def test_private_mode_takes_everything(env: VaultEnv) -> None:
+    """While the mode is on, replies, pending inputs and "#n" texts go to the vault too."""
+    env.finance._claim_text = "#2"
+    await env.dispatcher.ctx.chat_state.set(
+        1, "await_input", "finance", timedelta(minutes=5), action="amount"
+    )
+    await env.private(make_item("14,50", message_id=20))
+    await env.private(make_item("ok", message_id=21, reply_to=BotMessageRef("finance", "c", 1)))
+    await env.private(make_item("#2 Betrag 3 €", message_id=22))
+    assert env.finance.intakes == [] and env.finance.inputs == []
+    assert len(await env.vault._store.records()) == 3  # type: ignore[union-attr]
 
 
 async def test_private_command_with_text(env: VaultEnv) -> None:
@@ -255,6 +282,10 @@ async def test_private_command_with_text(env: VaultEnv) -> None:
     _, content = await (await env.reader()).content(entry.record)
     assert content == b"WLAN-Passwort xyz"
     assert (1, 5) in env.messenger.deleted
+    state = await env.dispatcher.ctx.chat_state.get(1, "mode")  # the mode is on as well
+    assert state is not None and state.module == "vault"
+    await env.dispatcher.handle_item(make_item("noch was", message_id=6))
+    assert len(await env.vault._store.records()) == 2  # type: ignore[union-attr]
 
 
 def test_vault_never_touches_ai_or_private_key() -> None:

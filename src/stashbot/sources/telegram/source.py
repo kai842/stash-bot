@@ -130,8 +130,8 @@ def merge_album(items: list[IntakeItem]) -> IntakeItem:
 class AlbumCollector:
     """Buffers media-group messages and emits them as one item after a quiet period.
 
-    Telegram delivers an album as separate updates and puts the caption (e.g. ``#private``) on
-    only one of them, so routing must wait for the whole group. Nothing is downloaded here.
+    Telegram delivers an album as separate updates and puts the caption on only one of them, so
+    the whole group becomes one item (one picker card, one caption). Nothing is downloaded here.
     """
 
     def __init__(

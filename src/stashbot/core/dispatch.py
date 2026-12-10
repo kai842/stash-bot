@@ -13,6 +13,7 @@ from datetime import timedelta
 
 from stashbot.clock import to_iso
 from stashbot.core.intake import IntakeItem
+from stashbot.core.messenger import Button, Keyboard, cb
 from stashbot.core.module import (
     BaseModule,
     CallbackEvent,
@@ -32,6 +33,9 @@ ERROR_TEXT = "⚠️ Das konnte ich nicht verarbeiten. Details stehen im Server-
 NO_MODULE_TEXT = "Dafür ist kein Modul aktiv."
 CORE_COMMANDS = ("start", "help", "cancel")
 AUTH_ATTEMPT_RETENTION = timedelta(days=30)
+PICKER_PREFIX = "in"
+PICK_DONE = "Schon erledigt."
+PICK_DISCARDED = "Verworfen – deine Nachricht bleibt im Chat."
 
 
 class DuplicateRegistrationError(ValueError):
@@ -55,7 +59,7 @@ class Dispatcher:
                     raise DuplicateRegistrationError(f"Befehl /{spec.name} doppelt")
                 self._commands[spec.name] = spec
             for prefix in module.callback_prefixes:
-                if prefix in self._prefixes:
+                if prefix in self._prefixes or prefix == PICKER_PREFIX:
                     raise DuplicateRegistrationError(f"Callback-Präfix {prefix!r} doppelt")
                 self._prefixes[prefix] = module
 
@@ -113,16 +117,56 @@ class Dispatcher:
 
     # --- mode picker ---------------------------------------------------------------------------
 
+    def _picker_keyboard(self, pending_id: int) -> Keyboard:
+        choices = [
+            Button(
+                f"{m.pick_icon} {m.pick_label}".strip(), cb(PICKER_PREFIX, "m", pending_id, m.name)
+            )
+            for m in self.router.pickable
+        ]
+        return [choices, [Button("🗑️ Verwerfen", cb(PICKER_PREFIX, "d", pending_id))]]
+
     async def _ask(self, item: IntakeItem) -> None:
-        """No explicit signal: store references only and ask the user where it belongs."""
+        """Store references only (no download) and ask the user where the item belongs."""
         pending_id = await self.pending.create(item)
         log.info("Eingang %s → Auswahl %d", item.message_ids, pending_id)
         card_id = await self.ctx.messenger.send_text(
             item.chat_id,
             card_text(item),
+            keyboard=self._picker_keyboard(pending_id),
             reply_to=item.message_ids[0] if item.message_ids else None,
         )
         await self.pending.set_card(pending_id, card_id)
+
+    async def _on_picker_callback(self, event: CallbackEvent) -> None:
+        messenger = self.ctx.messenger
+        data = event.data
+        try:
+            pending_id = data.int_arg(0)
+        except (IndexError, ValueError):
+            await messenger.answer_callback(event.callback_id, "Ungültige Aktion.")
+            return
+        pending = await self.pending.get(pending_id)
+        if pending is None or pending.chat_id != event.chat_id:
+            await messenger.answer_callback(event.callback_id, "Unbekannte Aktion.")
+            return
+        if pending.status != "open":
+            await messenger.answer_callback(event.callback_id, PICK_DONE)
+            return
+        if data.op == "d":
+            await self.discard_pending(event.chat_id, pending_id)
+            await messenger.answer_callback(event.callback_id, PICK_DISCARDED)
+            return
+        if data.op == "m" and len(data.args) == 2:
+            module = self._by_name.get(data.args[1])
+            if module is None or not module.pickable:
+                await messenger.answer_callback(event.callback_id, "Unbekannte Aktion.")
+                return
+            # Answer right away: the module may download a file before it replies.
+            await messenger.answer_callback(event.callback_id)
+            await self.choose(event.chat_id, pending_id, module.name)
+            return
+        await messenger.answer_callback(event.callback_id, "Unbekannte Aktion.")
 
     async def choose(self, chat_id: int, pending_id: int, module_name: str) -> bool:
         """Hand a pending item to the chosen module; ``False`` if already decided (idempotent)."""
@@ -138,8 +182,14 @@ class Dispatcher:
         # The caption was just cleared; do not leave old page versions in the WAL file.
         await self.pending.checkpoint()
         log.info("Auswahl %d → %s", pending_id, module.name)
+        card_id = pending.card_message_id
+        if card_id is not None:
+            # Buttons go away at once (visible answer, no second choice); the module then
+            # turns the card into its own or deletes it.
+            choice = f"{module.pick_icon} {module.pick_label}".strip()
+            await self._safe_edit(chat_id, card_id, f"{card_text(item)}\n→ {choice}")
         try:
-            await module.handle_intake(item)
+            await module.handle_intake(item, card_message_id=card_id)
         except Exception:
             # The choice is final; an error never falls through to another module.
             log.exception("Modul %s: Verarbeitung fehlgeschlagen", module.name)
@@ -147,10 +197,21 @@ class Dispatcher:
         return True
 
     async def discard_pending(self, chat_id: int, pending_id: int) -> bool:
+        """Discard a pending item and remove its card; the user's message stays in the chat."""
         pending = await self.pending.get(pending_id)
         if pending is None or pending.chat_id != chat_id:
             return False
-        return await self.pending.discard(pending_id) is not None
+        if await self.pending.discard(pending_id) is None:
+            return False
+        if pending.card_message_id is not None:
+            await self.ctx.deletions.schedule(chat_id, pending.card_message_id, timedelta(0))
+        return True
+
+    async def _safe_edit(self, chat_id: int, message_id: int, text: str) -> None:
+        try:
+            await self.ctx.messenger.edit_text(chat_id, message_id, text)
+        except Exception:
+            log.exception("Bearbeiten der Auswahl-Karte fehlgeschlagen")
 
     async def handle_command(self, event: CommandEvent) -> None:
         spec = self._commands.get(event.command.lower())
@@ -164,12 +225,16 @@ class Dispatcher:
             await self._safe_send(event.chat_id, ERROR_TEXT)
 
     async def handle_callback(self, event: CallbackEvent) -> None:
-        module = self._prefixes.get(event.data.prefix)
-        if module is None:
-            await self.ctx.messenger.answer_callback(event.callback_id, "Unbekannte Aktion.")
-            return
+        if event.data.prefix == PICKER_PREFIX:
+            handler = self._on_picker_callback
+        else:
+            module = self._prefixes.get(event.data.prefix)
+            if module is None:
+                await self.ctx.messenger.answer_callback(event.callback_id, "Unbekannte Aktion.")
+                return
+            handler = module.handle_callback
         try:
-            await module.handle_callback(event)
+            await handler(event)
         except Exception:
             log.exception("Callback %s:%s fehlgeschlagen", event.data.prefix, event.data.op)
             try:
@@ -201,9 +266,9 @@ class Dispatcher:
             for spec in self._commands.values()
             if spec.show_in_menu
         ]
-        tags = sorted({tag for m in self.modules for tag in m.tags})
-        if tags:
-            lines += ["", "Routing per Bildunterschrift: " + ", ".join(f"#{t}" for t in tags)]
+        labels = [f"{m.pick_icon} {m.pick_label}".strip() for m in self.router.pickable]
+        if labels:
+            lines += ["", "Nach dem Senden fragt der Bot, wohin damit: " + ", ".join(labels) + "."]
         await self.ctx.messenger.send_text(event.chat_id, "\n".join(lines))
 
     async def _cmd_cancel(self, event: CommandEvent) -> None:

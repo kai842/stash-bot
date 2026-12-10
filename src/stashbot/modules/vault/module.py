@@ -1,4 +1,8 @@
-"""Vault module: routing tag ``private``, private mode (/private … /done), ingest."""
+"""Vault module: private mode (/private … /done) and ingest.
+
+The private mode is the only way into the vault via Telegram: while it is on, every item goes
+here; while it is off, nothing does (the vault is never offered in the mode picker).
+"""
 
 from __future__ import annotations
 
@@ -29,11 +33,7 @@ MODE_NOT_ACTIVE = "Der Private-Modus ist nicht aktiv."
 
 class VaultModule(BaseModule):
     name: ClassVar[str] = "vault"
-    tags: ClassVar[frozenset[str]] = frozenset({"private"})
-    pickable: ClassVar[bool] = True
-    pick_label: ClassVar[str] = "Vault"
-    pick_icon: ClassVar[str] = "🔒"
-    pick_order: ClassVar[int] = 30
+    pickable: ClassVar[bool] = False  # never: only the private mode leads here
 
     def __init__(self) -> None:
         super().__init__()
@@ -74,15 +74,12 @@ class VaultModule(BaseModule):
 
     # --- intake --------------------------------------------------------------------------------
 
-    async def handle_intake(self, item: IntakeItem) -> None:
+    async def handle_intake(self, item: IntakeItem, *, card_message_id: int | None = None) -> None:
+        if card_message_id is not None:  # not pickable, so this never happens; stay tidy anyway
+            await self._delete_quietly(item.chat_id, (card_message_id,))
         mode = await self.ctx.chat_state.get(item.chat_id, "mode")
         if mode is not None and mode.module == self.name:
             await self.ctx.chat_state.extend(item.chat_id, "mode", self._mode_ttl)
-        if item.is_text_only and not item.text:
-            # A bare "#private" / "private" message: switch on the private mode instead.
-            await self._delete_quietly(item.chat_id, item.message_ids)
-            await self._activate_mode(item.chat_id)
-            return
         await self.service.ingest(item)
 
     # --- commands ------------------------------------------------------------------------------
@@ -91,14 +88,17 @@ class VaultModule(BaseModule):
         return [
             CommandSpec(
                 "private",
-                "Private-Modus an (oder: /private <Notiz> speichert Text)",
+                "Private-Modus an (/private <Notiz> speichert die Notiz gleich mit)",
                 self._cmd_private,
             ),
             CommandSpec("done", "Private-Modus beenden", self._cmd_done),
         ]
 
     async def _cmd_private(self, event: CommandEvent) -> None:
+        await self._activate_mode(event.chat_id)
         if event.args:
+            # The note is the first entry of the mode; the command message is deleted by the
+            # ingest only after the note is stored (and stays in the chat if that fails).
             item = IntakeItem(
                 source="telegram",
                 chat_id=event.chat_id,
@@ -110,7 +110,6 @@ class VaultModule(BaseModule):
             await self.service.ingest(item, content_text=event.args)
             return
         await self._delete_quietly(event.chat_id, (event.message_id,))
-        await self._activate_mode(event.chat_id)
 
     async def _cmd_done(self, event: CommandEvent) -> None:
         await self._delete_quietly(event.chat_id, (event.message_id,))

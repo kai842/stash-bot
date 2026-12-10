@@ -50,10 +50,7 @@ INPUT_TTL = timedelta(minutes=15)
 SUPPORTED_DOCUMENT_MIMES = frozenset(
     {"application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
 )
-UNSUPPORTED = (
-    "Für Finance nehme ich Fotos, Bilder, PDFs und Text. "
-    "Privat ablegen: Bildunterschrift <code>#private</code>."
-)
+UNSUPPORTED = "Für Finanzen nehme ich Fotos, Bilder, PDFs und Text."
 ASK_CATEGORY = "Wie soll die neue Kategorie für Beleg #{rid} heißen?"
 ASK_AMOUNT = "Welcher Betrag gilt für Beleg #{rid}? (z. B. <code>14,50</code>)"
 BAD_AMOUNT = (
@@ -160,15 +157,21 @@ class FinanceModule(BaseModule):
         """``#2 Betrag 12,50`` refers to the current review round."""
         return await self.review.claims(item)
 
-    async def handle_intake(self, item: IntakeItem) -> None:
-        targets = await self.review.correction_targets(item)
-        if targets is not None:
-            await self.review.correct(item, targets)
-            return
+    async def handle_intake(self, item: IntakeItem, *, card_message_id: int | None = None) -> None:
+        """A new receipt; ``card_message_id`` (mode picker) becomes the first intake card."""
+        if card_message_id is None:
+            # Replies and "#n …" claims; an item from the mode picker is always a new receipt.
+            targets = await self.review.correction_targets(item)
+            if targets is not None:
+                await self.review.correct(item, targets)
+                return
         if item.attachments and not all(self.supports(a) for a in item.attachments):
-            await self.ctx.messenger.send_text(
-                item.chat_id, UNSUPPORTED, reply_to=item.message_ids[0]
-            )
+            if card_message_id is not None:
+                await self.ctx.messenger.edit_text(item.chat_id, card_message_id, UNSUPPORTED)
+            else:
+                await self.ctx.messenger.send_text(
+                    item.chat_id, UNSUPPORTED, reply_to=item.message_ids[0]
+                )
             return
         single = len(item.attachments) <= 1
         caption_amount = find_amount_in_text(item.text) if single else None
@@ -188,7 +191,9 @@ class FinanceModule(BaseModule):
                 amount_cents=caption_amount,
                 currency="EUR" if caption_amount else None,
             )
-            await self._send_card(receipt_id, item.chat_id, item.message_ids[0])
+            await self._send_card(
+                receipt_id, item.chat_id, item.message_ids[0], card_message_id=card_message_id
+            )
             return
 
         for index, attachment in enumerate(item.attachments):
@@ -220,7 +225,12 @@ class FinanceModule(BaseModule):
             log.info(
                 "Finance: Beleg %d angelegt (%s, %d Bytes)", receipt_id, attachment.kind, len(data)
             )
-            await self._send_card(receipt_id, item.chat_id, message_id)
+            await self._send_card(
+                receipt_id,
+                item.chat_id,
+                message_id,
+                card_message_id=card_message_id if index == 0 else None,
+            )
 
     # --- card rendering ------------------------------------------------------------------------
 
@@ -258,13 +268,24 @@ class FinanceModule(BaseModule):
         categories = await self.repo.categories(tx_type=receipt.type)
         return text, cards.expanded_keyboard(receipt, categories, keep_file=keep, page=page)
 
-    async def _send_card(self, receipt_id: int, chat_id: int, reply_to: int | None) -> None:
+    async def _send_card(
+        self,
+        receipt_id: int,
+        chat_id: int,
+        reply_to: int | None,
+        *,
+        card_message_id: int | None = None,
+    ) -> None:
         receipt = await self.repo.receipt(receipt_id)
         assert receipt is not None
         text, keyboard = await self._card(receipt)
-        message_id = await self.ctx.messenger.send_text(
-            chat_id, text, keyboard=keyboard, reply_to=reply_to
-        )
+        if card_message_id is not None:
+            await self.ctx.messenger.edit_text(chat_id, card_message_id, text, keyboard=keyboard)
+            message_id = card_message_id
+        else:
+            message_id = await self.ctx.messenger.send_text(
+                chat_id, text, keyboard=keyboard, reply_to=reply_to
+            )
         await self.ctx.bot_messages.record(
             chat_id, message_id, self.name, "intake_card", receipt_id
         )

@@ -140,9 +140,19 @@ Modus-Auswahl hat nie einen Vault-Button.“
     sucht Caption und Inhalt byteweise in DB, WAL und `data/`.
   - Nebenbei: Logger `aiosqlite` auf WARNING (loggte bei DEBUG SQL-Parameter, also Inhalte).
   - Zwischenstand: Auswahl-Karte ohne Buttons – **erst mit MP2 deployen.**
-- [ ] **MP2 – Auswahl-Karte & Callbacks:** Karte, `in:`-Callbacks, Idempotenz, Verwerfen,
+- [x] **MP2 – Auswahl-Karte & Callbacks:** Karte, `in:`-Callbacks, Idempotenz, Verwerfen,
   Karte wiederverwenden (Finance editiert). Tag-Routing und `#private` entfernen,
   `/private <Text>` = Modus an + Text speichern, Vault nicht mehr `pickable` (§3.4a).
+  - Umsetzung: Callbacks `in:m:<pending_id>:<modulname>` und `in:d:<pending_id>` (Präfix `in`
+    ist für den Core reserviert). Beim Tippen entfernt der Dispatcher sofort die Buttons
+    („📥 1 Foto → 💶 Finanzen“) und übergibt dann mit `card_message_id`; Finance macht daraus
+    die Eingangskarte (bei Alben die erste), bei nicht unterstützten Dateien den Hinweis. So
+    bleibt bei einem Fehler mitten im Album keine Karte mit Buttons stehen, und eine schon
+    fertige Finance-Karte wird nie überschrieben.
+  - Bereits entschieden / fremder Chat / Vault per gefälschtem Callback → nur Antwort
+    („Schon erledigt.“ bzw. „Unbekannte Aktion.“), keine Wirkung.
+  - Ein Eingang aus der Auswahl ist für Finance immer ein neuer Beleg (keine Korrektur-Erkennung).
+  - Private-Modus greift nur für `source == "telegram"` (Vorbereitung E-Mail).
 - [ ] **MP3 – Hinweise & Doku:** offene Auswahlen im 09:00-Review, README/PLAN/AGENTS.
 
 ## 5. Tests

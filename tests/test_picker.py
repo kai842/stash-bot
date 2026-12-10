@@ -12,21 +12,33 @@ import pytest
 from stashbot.clock import FrozenClock
 from stashbot.config import Settings, StorageSettings
 from stashbot.core.db import Database
-from stashbot.core.dispatch import ERROR_TEXT, Dispatcher
+from stashbot.core.dispatch import ERROR_TEXT, PICK_DISCARDED, PICK_DONE, Dispatcher
 from stashbot.core.intake import BotMessageRef, RestoreError, item_from_json, item_to_json
+from stashbot.core.messenger import CallbackData
+from stashbot.core.module import CallbackEvent
 from stashbot.core.picker import PendingIntakeStore, card_text, describe
 from stashbot.logging_utils import quiet_noisy_loggers
-from stashbot.modules.vault.keyfile import init_vault
-from stashbot.modules.vault.module import VaultModule
+from stashbot.modules.finance.module import FinanceModule
 from stashbot.sources.telegram.source import TelegramAttachment
 from tests.fakes import FAKE_RESTORERS, FakeAttachment, RecordingModule, make_context, make_item
-from tests.vault_helpers import FAST_KDF, PASSPHRASE
 
 
 def _modules() -> tuple[RecordingModule, RecordingModule]:
     finance = RecordingModule("finance", pickable=True, pick_order=10, claim_text="#2")
-    vault = RecordingModule("vault", tags=frozenset({"private"}), pickable=True, pick_order=30)
+    vault = RecordingModule("vault")  # never pickable
     return finance, vault
+
+
+def _calendar() -> RecordingModule:
+    return RecordingModule("calendar", pickable=True, pick_order=20)
+
+
+def _cb(data: str, message_id: int | None = None, chat_id: int = 1) -> CallbackEvent:
+    return CallbackEvent(chat_id, message_id, "q", CallbackData.decode(data))
+
+
+def _buttons(keyboard: Any) -> list[list[tuple[str, str | None]]]:
+    return [[(b.text, b.callback_data) for b in row] for row in keyboard]
 
 
 async def _dispatcher(db: Database, clock: FrozenClock, *modules: Any) -> tuple[Dispatcher, Any]:
@@ -114,9 +126,11 @@ def test_telegram_descriptor_has_no_content() -> None:
 # --- dispatcher ----------------------------------------------------------------------------------
 
 
-async def test_untagged_photo_asks_without_download(core_db: Database, clock: FrozenClock) -> None:
+async def test_photo_gets_picker_card_without_download(
+    core_db: Database, clock: FrozenClock
+) -> None:
     finance, vault = _modules()
-    dispatcher, harness = await _dispatcher(core_db, clock, finance, vault)
+    dispatcher, harness = await _dispatcher(core_db, clock, vault, _calendar(), finance)
     photo = FakeAttachment(b"PHOTO", size=5)
     await dispatcher.handle_item(make_item("dm 4,95", message_id=10, attachments=[photo]))
 
@@ -125,63 +139,92 @@ async def test_untagged_photo_asks_without_download(core_db: Database, clock: Fr
     (sent,) = harness.messenger.sent
     assert sent.text == "📥 1 Foto – wohin damit?" and sent.reply_to == 10
     (pending,) = await dispatcher.pending.open_items(1)
+    assert _buttons(sent.keyboard) == [
+        [("finance", f"in:m:{pending.id}:finance"), ("calendar", f"in:m:{pending.id}:calendar")],
+        [("🗑️ Verwerfen", f"in:d:{pending.id}")],
+    ]
     assert pending.card_message_id == sent.message_id and pending.message_ids == (10,)
-    assert await core_db.fetch_value("SELECT COUNT(*) FROM intake_pending") == 1
 
 
-async def test_choose_hands_over_once(core_db: Database, clock: FrozenClock) -> None:
+async def test_pick_by_button_hands_over_once(core_db: Database, clock: FrozenClock) -> None:
     finance, vault = _modules()
-    dispatcher, _ = await _dispatcher(core_db, clock, finance, vault)
+    dispatcher, harness = await _dispatcher(core_db, clock, vault, finance)
     await dispatcher.handle_item(make_item("dm", attachments=[FakeAttachment(b"X", size=1)]))
     (pending,) = await dispatcher.pending.open_items()
+    card = pending.card_message_id
 
     clock.advance(minutes=3)
-    assert await dispatcher.choose(1, pending.id, "finance")
-    assert [i.text for i in finance.intakes] == ["dm"]
+    await dispatcher.handle_callback(_cb(f"in:m:{pending.id}:finance", card))
+    assert [i.text for i in finance.intakes] == ["dm"] and finance.cards == [card]
     assert await finance.intakes[0].attachments[0].fetch() == bytearray(b"X")
+    assert harness.messenger.callback_answers == [("q", None, False)]
+    # the buttons vanish at once: the card now shows the choice, without a keyboard
+    assert harness.messenger.edits == [(1, card, "📥 1 Foto – wohin damit?\n→ finance", None)]
     assert await _item_json(core_db, pending.id) is None
     stored = await dispatcher.pending.get(pending.id)
     assert stored is not None and (stored.status, stored.chosen_module) == ("chosen", "finance")
     assert stored.decided_at == clock.now()
 
-    # double click, a different module or a late discard: no effect
+    # double tap, another choice or a late discard: no effect
+    await dispatcher.handle_callback(_cb(f"in:m:{pending.id}:finance", card))
+    await dispatcher.handle_callback(_cb(f"in:d:{pending.id}", card))
+    assert harness.messenger.callback_answers[1:] == [("q", PICK_DONE, False)] * 2
     assert not await dispatcher.choose(1, pending.id, "finance")
-    assert not await dispatcher.choose(1, pending.id, "vault")
-    assert not await dispatcher.discard_pending(1, pending.id)
-    assert len(finance.intakes) == 1 and vault.intakes == []
+    assert len(finance.intakes) == 1
 
 
-async def test_choose_rejects_foreign_chat_and_unpickable(
-    core_db: Database, clock: FrozenClock
-) -> None:
+async def test_vault_cannot_be_picked(core_db: Database, clock: FrozenClock) -> None:
+    """Even a forged callback cannot route into the vault."""
     finance, vault = _modules()
-    other = RecordingModule("other")
-    dispatcher, _ = await _dispatcher(core_db, clock, finance, vault, other)
-    await dispatcher.handle_item(make_item("x", chat_id=1))
+    dispatcher, harness = await _dispatcher(core_db, clock, vault, finance)
+    await dispatcher.handle_item(make_item("Pass", attachments=[FakeAttachment()]))
     (pending,) = await dispatcher.pending.open_items()
-    assert not await dispatcher.choose(2, pending.id, "finance")
-    assert not await dispatcher.choose(1, pending.id, "other")
-    assert not await dispatcher.choose(1, pending.id, "nope")
-    assert not await dispatcher.choose(1, 999, "finance")
+    await dispatcher.handle_callback(_cb(f"in:m:{pending.id}:vault"))
+    assert not await dispatcher.choose(1, pending.id, "vault")
+    assert vault.intakes == [] and finance.intakes == []
+    assert harness.messenger.callback_answers == [("q", "Unbekannte Aktion.", False)]
     assert (await dispatcher.pending.open_items())[0].id == pending.id
 
 
-async def test_discard(core_db: Database, clock: FrozenClock) -> None:
+async def test_foreign_chat_and_bad_callbacks(core_db: Database, clock: FrozenClock) -> None:
     finance, vault = _modules()
-    dispatcher, _ = await _dispatcher(core_db, clock, finance, vault)
-    await dispatcher.handle_item(make_item("weg damit"))
+    dispatcher, harness = await _dispatcher(core_db, clock, vault, finance)
+    await dispatcher.handle_item(make_item("x", chat_id=1))
     (pending,) = await dispatcher.pending.open_items()
+    for data, chat in (
+        (f"in:m:{pending.id}:finance", 2),
+        (f"in:d:{pending.id}", 2),
+        ("in:m:999:finance", 1),
+        ("in:m:abc:finance", 1),
+        (f"in:x:{pending.id}", 1),
+        (f"in:m:{pending.id}", 1),
+        (f"in:m:{pending.id}:nope", 1),
+    ):
+        await dispatcher.handle_callback(_cb(data, chat_id=chat))
+    assert not await dispatcher.choose(2, pending.id, "finance")
     assert not await dispatcher.discard_pending(2, pending.id)
-    assert await dispatcher.discard_pending(1, pending.id)
+    assert finance.intakes == []
+    assert len(harness.messenger.callback_answers) == 7
+    assert (await dispatcher.pending.open_items())[0].id == pending.id
+
+
+async def test_discard_button(core_db: Database, clock: FrozenClock) -> None:
+    finance, vault = _modules()
+    dispatcher, harness = await _dispatcher(core_db, clock, vault, finance)
+    await dispatcher.handle_item(make_item("weg damit", message_id=10))
+    (pending,) = await dispatcher.pending.open_items()
+    await dispatcher.handle_callback(_cb(f"in:d:{pending.id}", pending.card_message_id))
+    assert harness.messenger.callback_answers == [("q", PICK_DISCARDED, False)]
     assert await _item_json(core_db, pending.id) is None
-    assert not await dispatcher.discard_pending(1, pending.id)
+    await dispatcher.ctx.deletions.sweep(harness.messenger)
+    assert harness.messenger.deleted == [(1, pending.card_message_id)]  # card gone, message stays
     assert not await dispatcher.choose(1, pending.id, "finance")
     assert finance.intakes == [] and await dispatcher.pending.open_items() == []
 
 
 async def test_choice_survives_restart(core_db: Database, clock: FrozenClock) -> None:
     finance, vault = _modules()
-    first, _ = await _dispatcher(core_db, clock, finance, vault)
+    first, _ = await _dispatcher(core_db, clock, vault, finance)
     item = make_item(
         "Wocheneinkauf",
         message_id=20,
@@ -192,9 +235,9 @@ async def test_choice_survives_restart(core_db: Database, clock: FrozenClock) ->
     await first.shutdown()
 
     finance2, vault2 = _modules()  # new process: new module and dispatcher instances
-    second, _ = await _dispatcher(core_db, clock, finance2, vault2)
+    second, _ = await _dispatcher(core_db, clock, vault2, finance2)
     (pending,) = await second.pending.open_items(1)
-    assert await second.choose(1, pending.id, "finance")
+    await second.handle_callback(_cb(f"in:m:{pending.id}:finance", pending.card_message_id))
     (restored,) = finance2.intakes
     assert restored == item
     assert [bytes(await a.fetch()) for a in restored.attachments] == [b"A", b"B"]
@@ -202,7 +245,7 @@ async def test_choice_survives_restart(core_db: Database, clock: FrozenClock) ->
 
 async def test_restore_failure_keeps_item_open(core_db: Database, clock: FrozenClock) -> None:
     finance, vault = _modules()
-    dispatcher, _ = await _dispatcher(core_db, clock, finance, vault)
+    dispatcher, _ = await _dispatcher(core_db, clock, vault, finance)
     await dispatcher.handle_item(make_item(None, attachments=[FakeAttachment()]))
     (pending,) = await dispatcher.pending.open_items()
     broken = PendingIntakeStore(core_db, clock, {})  # e.g. source not available
@@ -214,8 +257,7 @@ async def test_restore_failure_keeps_item_open(core_db: Database, clock: FrozenC
 
 async def test_signals_skip_the_picker(core_db: Database, clock: FrozenClock) -> None:
     finance, vault = _modules()
-    dispatcher, harness = await _dispatcher(core_db, clock, finance, vault)
-    await dispatcher.handle_item(make_item("#private Pass", attachments=[FakeAttachment()]))
+    dispatcher, harness = await _dispatcher(core_db, clock, vault, finance)
     await dispatcher.handle_item(make_item("#2 Betrag 3 €"))  # claim
     await dispatcher.handle_item(make_item("ok", reply_to=BotMessageRef("finance", "card", 1)))
     await dispatcher.ctx.chat_state.set(
@@ -227,57 +269,87 @@ async def test_signals_skip_the_picker(core_db: Database, clock: FrozenClock) ->
 
     assert await dispatcher.pending.open_items() == []
     assert harness.messenger.sent == []
-    assert len(vault.intakes) == 2 and len(finance.intakes) == 2 and len(finance.inputs) == 1
+    assert len(vault.intakes) == 1 and len(finance.intakes) == 2 and len(finance.inputs) == 1
+    assert finance.cards == [None, None]
 
 
-async def test_module_error_after_choice_is_fail_closed(
-    core_db: Database, clock: FrozenClock
-) -> None:
-    finance = RecordingModule("finance", pickable=True)
-    vault = RecordingModule("vault", pickable=True, fail=True)
-    dispatcher, harness = await _dispatcher(core_db, clock, finance, vault)
-    await dispatcher.handle_item(make_item("geheim", attachments=[FakeAttachment()]))
+async def test_module_error_after_choice_is_final(core_db: Database, clock: FrozenClock) -> None:
+    finance = RecordingModule("finance", pickable=True, fail=True)
+    calendar = _calendar()
+    dispatcher, harness = await _dispatcher(core_db, clock, finance, calendar)
+    await dispatcher.handle_item(make_item("Rewe", attachments=[FakeAttachment()]))
     (pending,) = await dispatcher.pending.open_items()
-    assert await dispatcher.choose(1, pending.id, "vault")
-    assert finance.intakes == []
+    assert await dispatcher.choose(1, pending.id, "finance")
     assert harness.messenger.texts[-1] == ERROR_TEXT
-    assert not await dispatcher.choose(1, pending.id, "finance")  # the choice is final
-    assert finance.intakes == []
+    assert harness.messenger.edits[-1][3] is None  # no buttons left on the card
+    assert not await dispatcher.choose(1, pending.id, "calendar")  # the choice is final
+    assert calendar.intakes == []
 
 
-async def test_vault_choice_leaves_no_plaintext(
+async def test_finance_turns_the_card_into_its_intake_card(
+    core_db: Database, clock: FrozenClock, tmp_path: Path
+) -> None:
+    from stashbot.core.migrations import apply_migrations
+
+    settings = Settings(storage=StorageSettings(data_dir=tmp_path / "data"))
+    finance = FinanceModule()
+    await apply_migrations(core_db, finance.migrations(), clock)
+    harness = make_context(core_db, clock, settings)
+    dispatcher = Dispatcher([finance], harness.ctx)
+    await dispatcher.setup()
+    album = make_item(
+        "Wocheneinkauf",
+        message_id=10,
+        media_group_id="g",
+        attachments=[FakeAttachment(b"a", size=1), FakeAttachment(b"b", size=1)],
+    )
+    await dispatcher.handle_item(album)
+    zip_doc = FakeAttachment(b"PK", kind="document", mime="application/zip", file_name="x.zip")
+    await dispatcher.handle_item(make_item(None, message_id=12, attachments=[zip_doc]))
+    first, second = await dispatcher.pending.open_items()
+    await dispatcher.handle_callback(_cb(f"in:m:{first.id}:finance", first.card_message_id))
+    await dispatcher.handle_callback(_cb(f"in:m:{second.id}:finance", second.card_message_id))
+
+    # photo 1 → the picker card itself, photo 2 → a new card
+    sent = harness.messenger.sent
+    assert len(sent) == 3 and "wohin damit" not in sent[2].text  # 2 picker cards + 1 new card
+    assert sent[2].keyboard
+    card_edits = [e for e in harness.messenger.edits if e[1] == first.card_message_id]
+    assert "wohin damit" not in card_edits[-1][2] and card_edits[-1][3]  # intake card + buttons
+    ref = await harness.ctx.bot_messages.lookup(1, first.card_message_id or 0)
+    assert ref is not None and (ref.module, ref.kind, ref.ref_id) == ("finance", "intake_card", 1)
+    unsupported = [e for e in harness.messenger.edits if e[1] == second.card_message_id]
+    assert unsupported[-1][2].startswith("Für Finanzen nehme ich") and unsupported[-1][3] is None
+    await dispatcher.shutdown()
+
+
+async def test_discarded_caption_leaves_no_trace(
     tmp_path: Path, clock: FrozenClock, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Caption and content sit in intake_pending until the choice – then nowhere on disk."""
+    """Caption and references sit in intake_pending until decided – then nowhere on disk."""
     from stashbot.core.migrations import apply_migrations
     from stashbot.core.schema import CORE_MIGRATIONS
 
     quiet_noisy_loggers()  # as setup_logging() does in production
     caplog.set_level(logging.DEBUG)
     root = tmp_path / "all"
-    settings = Settings(storage=StorageSettings(data_dir=root / "data"))
-    init_vault(settings.storage.vault_key_path, PASSPHRASE, kdf=FAST_KDF)
     db = await Database.open(root / "stashbot.db")
     try:
         await apply_migrations(db, CORE_MIGRATIONS, clock)
-        harness = make_context(db, clock, settings)
-        vault = VaultModule()
         finance = RecordingModule("finance", pickable=True)
-        dispatcher = Dispatcher([vault, finance], harness.ctx)
-        await dispatcher.setup()
+        dispatcher, _ = await _dispatcher(db, clock, finance)
         secret = FakeAttachment(b"SECRET-CONTENT-" * 4, size=60)
         await dispatcher.handle_item(
             make_item("Arztbrief Dr. Geheim", message_id=10, attachments=[secret])
         )
         (pending,) = await dispatcher.pending.open_items()
-        assert await dispatcher.choose(1, pending.id, "vault")
+        assert await dispatcher.discard_pending(1, pending.id)
+        await dispatcher.pending.checkpoint()
         await dispatcher.shutdown()
     finally:
         await db.close()
 
-    assert finance.intakes == []
-    assert (1, 10) in harness.messenger.deleted  # the vault removed the original
     on_disk = b"".join(p.read_bytes() for p in root.rglob("*") if p.is_file())
-    for needle in (b"Arztbrief", b"Geheim", b"SECRET-CONTENT", b"SECRET-CONTENT".hex().encode()):
+    for needle in (b"Arztbrief", b"Geheim", b"SECRET-CONTENT".hex().encode()):
         assert needle not in on_disk
     assert "Geheim" not in caplog.text and "Arztbrief" not in caplog.text
