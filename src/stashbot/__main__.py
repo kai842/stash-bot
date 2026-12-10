@@ -5,6 +5,7 @@ Commands (milestone in brackets until implemented):
   web              run the web app (FastAPI/uvicorn)
   vault …          init | passwd | recover | list | export | delete | verify
   calendar …       auth | test | status (Google Kalender)
+  email test       Bot-Postfach prüfen (Anmeldung, Ordner, Anzahl Mails)
   db migrate       create/upgrade the databases
   hash-password    create the Argon2id hash for web.password_hash
   check-config     validate config.toml and print a redacted summary
@@ -44,6 +45,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("web", help="Web-App starten")
     for factory in available_modules().values():
         factory().register_cli(sub)
+    from stashbot.sources.email.cli import register as register_email
+
+    register_email(sub)
     db = sub.add_parser("db", help="Datenbank-Werkzeuge")
     db_sub = db.add_subparsers(dest="db_command", required=True)
     db_sub.add_parser("migrate", help="Datenbanken anlegen bzw. migrieren")
@@ -108,12 +112,20 @@ def _cmd_check_config(settings: Settings) -> int:
         from stashbot.modules.calendar.cli import status_text
 
         print(f"  Google Kalender: {status_text(settings)}")
+    from stashbot.sources.email import cli as email_cli
+
+    print(f"  E-Mail-Eingang: {email_cli.status_text(settings)}")
+    email_problems = email_cli.problems(settings)
+    for line in email_problems:
+        print(f"  FEHLER E-Mail: {line}")
+    for line in email_cli.warnings(settings):
+        print(f"  Warnung E-Mail: {line}")
     if not settings.web.allowed_origins:
         print(
             "  Hinweis:       web.allowed_origins ist leer – hinter `tailscale serve` die "
             "HTTPS-Adresse eintragen, sonst werden Formulare abgewiesen."
         )
-    return 0
+    return 1 if email_problems else 0
 
 
 def _cmd_web(settings: Settings) -> int:
@@ -171,6 +183,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             from stashbot.modules.calendar.cli import run_command as run_calendar
 
             return run_calendar(settings, args)
+        case "email":
+            from stashbot.sources.email.cli import run_command as run_email
+
+            return run_email(settings, args)
         case "web":
             return _cmd_web(settings)
     return 2  # pragma: no cover – argparse enforces a known command

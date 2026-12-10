@@ -5,7 +5,7 @@
 
 ## 1. Projektziel
 
-Privater, selbstgehosteter digitaler Eingang (Telegram, später IMAP) mit modularem
+Privater, selbstgehosteter digitaler Eingang (Telegram und ein eigenes IMAP-Postfach) mit modularem
 Intake-Router. Module in v1: `vault` (verschlüsselte Privatablage, keine KI) und `finance`
 (Belege → Gemini-Batch → Review → Transaktionen). Dazu eine Web-App (FastAPI + Jinja2 + HTMX,
 PWA).
@@ -27,12 +27,14 @@ PWA).
 | 11 | **Vault nur über den Private-Modus.** Telegram-Eingänge erreichen den Vault ausschließlich, solange der Private-Modus aktiv ist; dann bekommt er alles. Es gibt keine Routing-Tags, und die Modus-Auswahl hat nie einen Vault-Button (`pickable = False`). E-Mails kommen nie in den Vault. |
 | 12 | **Vor der Modus-Auswahl passiert nichts.** Kein Download, keine Datei auf der Platte, keine KI. Die Auswahl-Karte zeigt nur Art und Anzahl, nie Caption oder Dateinamen. `intake_pending.item_json` enthält nur Verweise und wird nach der Entscheidung geleert. |
 | 13 | **Termine nur nach Bestätigung in Google.** Das Modul `calendar` schreibt erst in den Google Calendar, wenn der User den Termin im Telegram-Review bestätigt hat. Termin-Inhalte (Titel, Orte, Bilder) kommen nie ins Log, nur IDs. `calendar` importiert nichts aus `modules/vault`. |
+| 14 | **E-Mail ist nur ein Eingang.** Der Bot liest ausschließlich sein eigenes Postfach und sendet nie Mails (kein SMTP, keine Auto-Replies). Mails kommen nie in den Vault und gehen immer in die Modus-Auswahl; Mail-Text steuert nie das Routing. Angenommen wird nur, wer in `email.allowed_senders` steht **und** vom eigenen Mail-Server per DKIM/DMARC bestätigt ist. Betreff, Absender und Inhalt kommen nie ins Log, nur interne IDs und Grund-Codes. |
 
 ## 3. Telegram-Limits
 
 - `callback_data` darf **höchstens 64 UTF-8-Bytes** lang sein. Format: `<präfix>:<op>:<id>[:<arg>]`
   (`in:` Modus-Auswahl – im Core reserviert, `fi:`/`fr:` Finance-Eingangskarte/-Review,
   `ci:`/`cr:` Termin-Eingangskarte/-Review). Der Codec prüft die Länge.
+- IMAP-Abrufe laufen als Job `email.poll` mit `first` ≥ 30 s.
 - Text höchstens 4096 Zeichen, Captions höchstens 1024 Zeichen.
 - Bot-API-Downloads höchstens 20 MB. `delete_message` funktioniert nur bis 48 h nach dem Senden.
 - `JobQueue.run_repeating` nie mit `first=0` aufrufen.
@@ -54,5 +56,5 @@ Python ≥ 3.12, `python-telegram-bot[job-queue]` ≥ 22 (Long-Polling), `pydant
    .venv/bin/mypy src
    ```
 3. Alle Tests laufen **offline**, ohne echte Telegram- oder Gemini-Keys. Dafür gibt es Fakes
-   für Bot, LLM-Client und Uhr.
+   für Bot, LLM-Client, Uhr, Google und IMAP.
 4. Danach committen, pushen und die Checkbox im jeweiligen Plan abhaken.

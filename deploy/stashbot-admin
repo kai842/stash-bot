@@ -6,6 +6,7 @@
 #   sudo stashbot-admin vault list | verify | passwd | recover | delete <id> | export …
 #   sudo stashbot-admin hash-password
 #   sudo stashbot-admin calendar auth | test | status
+#   sudo stashbot-admin email test
 set -euo pipefail
 
 APP_DIR=/opt/stashbot

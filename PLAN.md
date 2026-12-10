@@ -80,6 +80,14 @@ stash-bot/
 │   │   ├── schema.py           # Migrationsgruppe „ai“: ai_batch_jobs, ai_usage (füllt Lücken)
 │   │   └── usage.py            # Token- und Kostenerfassung (ai_usage, pro Modul)
 │   ├── sources/
+│   │   ├── email/              # E-Mail-Eingang (docs/plans/email-intake.md), nie für den Vault
+│   │   │   ├── parse.py        # MIME → relevante Anhänge + Text (Typ am Inhalt erkannt)
+│   │   │   ├── auth.py         # Absender-Allowlist + Authentication-Results (DKIM/DMARC)
+│   │   │   ├── attachment.py   # EmailAttachment, Restorer aus der abgelegten Rohmail
+│   │   │   ├── mailbox.py      # Mailbox-/MailboxClient-Protokoll, ImapClient (imaplib, TLS)
+│   │   │   ├── store.py        # email_messages (idempotent), data/email/pending/<key>.eml
+│   │   │   ├── poller.py       # Jobs email.poll und email.maintenance
+│   │   │   └── cli.py          # stashbot email test, check-config-Zeilen
 │   │   └── telegram/
 │   │       ├── app.py          # Application-Builder, Long-Polling, Gate, Handler, Jobs
 │   │       ├── source.py       # Update → IntakeItem, Album-Collector, Attachment-Deskriptor
@@ -240,6 +248,9 @@ Finance-Fallback mehr.** Die erste passende Regel gewinnt:
    das Modul bekommt den Eingang genau einmal und macht die Karte zu seiner eigenen. Offene
    Auswahlen verfallen nicht; der Core-Job `core.pending_reminder` (täglich 1 min nach
    `finance.review_time`, mit Nachholen) erinnert daran.
+
+**E-Mails** (`source == "email"`) überspringen die Stufen 1–4 und landen immer in der
+Modus-Auswahl: Mail-Text steuert nie das Routing, und der Private-Modus gilt für Mails nicht.
 
 Wirft ein Modul eine Exception, meldet der Dispatcher den Fehler im Chat, leitet aber **nie**
 an ein anderes Modul weiter.
@@ -1041,3 +1052,26 @@ Details, Entscheidungen E-K1–E-K8 und Umsetzungsnotizen: `docs/plans/calendar.
 - **Betrieb:** `stashbot calendar auth|test|status` (über `stashbot-admin`), `check-config` und
   Statusseite zeigen die Google-Verbindung und die Termin-Warteschlange; das Backup enthält
   `calendar/inbox/` und das Token.
+
+## 14. E-Mail-Eingang (nach v1)
+
+Details, Entscheidungen E-M1–E-M6 und Umsetzungsnotizen: `docs/plans/email-intake.md`.
+
+- **Postfach:** ein eigenes Postfach nur für den Bot (E-M1), IMAP über TLS mit App-Passwort
+  (`email.password`, `SecretStr`, im Log-Filter). Der Bot liest nur dieses Postfach und sendet
+  nie Mails (kein SMTP).
+- **Abruf:** Job `email.poll` alle `email.poll_minutes` im Bot-Prozess; `email.maintenance`
+  täglich zur `finance.maintenance_time` (Mails nach `delete_after_days` löschen, Zeilen nach
+  180 Tagen vergessen).
+- **Absender:** `email.allowed_senders` **und** der oberste `Authentication-Results`-Header des
+  eigenen Servers (`email.trusted_authserv_id`) mit `dmarc=pass` oder ausgerichtetem
+  `dkim=pass`. Abgelehnte Mails → Ordner `StashBot/Abgelehnt` und eine Meldung ohne Inhalt.
+- **Routing:** immer Modus-Auswahl („📧 Betreff – wohin damit?“), nie Vault (AGENTS.md Regel 11
+  und 14). Ein Anhang = ein Beleg; ohne Anhang ein Text-Beleg. Rohmail mit Anhängen bis zur
+  Auswahl in `data/email/pending/<key>.eml` (0600), danach gelöscht.
+- **Zustand:** Tabelle `email_messages` (Core v3): erkennt Mails über `(uidvalidity, uid)` und
+  Message-ID wieder, damit nach einem Absturz keine zweite Karte entsteht (Regel 10).
+- **Schema-Ergänzung:** `receipts.source_label` (finance v5) und `cal_inputs.source_label`
+  (calendar v2) für die Kartenzeile „📧 Betreff · Absender“.
+- **Betrieb:** `stashbot email test` (über `stashbot-admin`), `check-config` zeigt Status und
+  fehlende Werte. Die Bot-Unit braucht ausgehend Port 993 (kein `IPAddressDeny`).

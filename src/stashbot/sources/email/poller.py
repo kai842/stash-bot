@@ -349,11 +349,15 @@ def build_poller(settings: Settings, dispatcher: Dispatcher) -> EmailPoller | No
     email = settings.email
     if not email.enabled:
         return None
-    if email.username is None or email.password is None:
-        log.error("E-Mail ist aktiviert, aber email.username/email.password fehlen")
+    from stashbot.sources.email.cli import problems
+
+    found = problems(settings)
+    for line in found:
+        log.error("E-Mail-Eingang aus: %s", line)
+    if found or email.username is None or email.password is None:
         return None
     if not dispatcher.router.pickable:
-        log.error("E-Mail ist aktiviert, aber weder finance noch calendar ist aktiv")
+        log.error("E-Mail-Eingang aus: kein Modul für die Modus-Auswahl aktiv")
         return None
     from stashbot.sources.email.mailbox import ImapClient
 

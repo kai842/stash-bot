@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -204,7 +204,31 @@ class EmailSettings(BaseModel):
     @field_validator("allowed_senders")
     @classmethod
     def _lower(cls, value: list[str]) -> list[str]:
-        return list(dict.fromkeys(v.strip().lower() for v in value if v.strip()))
+        senders = list(dict.fromkeys(v.strip().lower() for v in value if v.strip()))
+        for sender in senders:
+            local, _, domain = sender.partition("@")
+            if not local or "." not in domain or " " in sender:
+                raise ValueError(f"keine E-Mail-Adresse: {sender!r}")
+        return senders
+
+    @field_validator("imap_host", "folder", "processed_folder", "rejected_folder")
+    @classmethod
+    def _not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("darf nicht leer sein")
+        return value.strip()
+
+    @field_validator("trusted_authserv_id")
+    @classmethod
+    def _authserv(cls, value: str) -> str:
+        return value.strip().lower()
+
+    @model_validator(mode="after")
+    def _distinct_folders(self) -> EmailSettings:
+        folders = [self.folder, self.processed_folder, self.rejected_folder]
+        if len({f.lower() for f in folders}) != len(folders):
+            raise ValueError("folder, processed_folder und rejected_folder müssen verschieden sein")
+        return self
 
     def notify_chat(self, allowed_chat_ids: list[int]) -> int | None:
         if self.notify_chat_id:

@@ -30,6 +30,12 @@ ai.api_key = ""
 calendar.client_id = ""
 calendar.client_secret = ""
 
+# Optional, nur für den E-Mail-Eingang (README §7 „E-Mail-Eingang“): ein EIGENES Postfach nur
+# für den Bot, nie dein Haupt-Postfach. Dazu email.enabled = true in Teil 2.
+email.username = ""            # Adresse des Bot-Postfachs
+email.password = ""            # App-Passwort (nicht das Konto-Passwort)
+email.allowed_senders = []     # deine Adresse(n), von denen du weiterleitest, z. B. ["du@gmail.com"]
+
 # Passwort-Hash für die Web-App; erzeugen mit: .venv/bin/stashbot hash-password
 web.password_hash = ""
 # Tailscale-Adresse der Web-App (nach `tailscale serve`), z. B. ["https://host.tail1234.ts.net"]
@@ -83,6 +89,27 @@ calendar.default_duration_minutes = 60
 calendar.reminders_minutes = [10080, 1440, 60]
 # Ganztägige Termine zählen ab 00:00 des Tages: 60 = 23:00 am Vorabend.
 calendar.all_day_reminders_minutes = [10080, 1440, 60]
+
+# ── E-Mail-Eingang ──────────────────────────────────────────────────────────────────────
+# Abruf per IMAP (Port 993, TLS); jede Mail erscheint in Telegram als „wohin damit?“.
+email.enabled = false
+email.imap_host = "imap.gmail.com"
+email.imap_port = 993
+email.folder = "INBOX"
+# Verarbeitete bzw. abgelehnte Mails werden dorthin verschoben (legt der Bot selbst an).
+email.processed_folder = "StashBot/Verarbeitet"
+email.rejected_folder = "StashBot/Abgelehnt"
+# Kennung des eigenen Mail-Servers im Header Authentication-Results (Gmail: mx.google.com).
+# `stashbot-admin email test` zeigt den Wert aus einer echten Mail.
+email.trusted_authserv_id = "mx.google.com"
+# Absender nur mit bestandener DKIM/DMARC-Prüfung annehmen. Nicht abschalten.
+email.require_auth = true
+email.poll_minutes = 5
+# Mails in den beiden StashBot-Ordnern nach so vielen Tagen auf dem Server löschen.
+email.delete_after_days = 30
+email.max_mail_mb = 25
+# Chat für die Mail-Karten; 0 = erste telegram.allowed_chat_ids.
+email.notify_chat_id = 0
 
 # ── KI (nur Google Gemini) ──────────────────────────────────────────────────────────────
 # Gemini-Modell mit Batch-API-Support (Stand 2026-12-09). Alternative, günstiger und ohne

@@ -17,6 +17,9 @@ er legt sie ab.
   liest alle Termine aus; stehen mehrere drauf, zählen nur die markierten (umkreist,
   unterstrichen, abgehakt). Im Review bestätigst du jeden Termin, erst dann trägt der Bot ihn in
   deinen Google Kalender ein, mit Erinnerungen.
+- **E-Mail-Eingang (optional):** Rechnungen an ein eigenes Bot-Postfach weiterleiten. Jede Mail
+  erscheint in Telegram als „📧 Betreff – wohin damit?“ und läuft danach genau wie ein Foto.
+  Der Bot liest nur dieses Postfach, schickt nie Mails und legt Mails nie im Vault ab.
 - **Web-App (PWA):** Übersicht, Buchungen, Kategorien, CSV-Export, Kosten, dazu der Vault mit
   Galerie. Sie ist nur in deinem Tailnet erreichbar (`tailscale serve`).
 
@@ -137,6 +140,7 @@ Parameter mit Standardwerten („Teil 2“):
 | `web.password_hash` | Ausgabe von `stashbot hash-password` (in einfachen Anführungszeichen `'…'`) |
 | `web.allowed_origins` | kommt in Schritt 6 dazu, z. B. `["https://stashbot.tail1234.ts.net"]` |
 | `calendar.client_id`, `calendar.client_secret` | nur für Termine: OAuth-Client aus Abschnitt 7 („Termine einrichten“) |
+| `email.username`, `email.password`, `email.allowed_senders` | nur für den E-Mail-Eingang: Bot-Postfach, App-Passwort, deine Absender-Adressen (Abschnitt 7, „E-Mail-Eingang“) |
 
 Module schaltest du über `modules.enabled` ein (Teil 2), z. B. `["vault", "finance", "calendar"]`.
 
@@ -379,6 +383,65 @@ dass Termine verloren gehen oder doppelt angelegt werden.
   Reviews auf dem Server (kein Archiv).
 - Zeiten gelten in `storage.timezone` (Europe/Berlin).
 
+### E-Mail-Eingang
+
+**Ablauf:** Rechnung oder Bestellbestätigung an die Adresse des Bot-Postfachs weiterleiten. Nach
+spätestens 5 Minuten zeigt Telegram „📧 Betreff – wohin damit?“ mit Absender und Inhalt
+(z. B. „1 PDF“). Danach tippst du auf **💶 Finanzen** oder **📅 Termin** und es geht weiter wie
+bei einem Foto: Analyse um 06:00 (oder `/analyze now`), Review, Buchung erst nach deinem ✅.
+
+- **Anhänge:** Jedes PDF und jedes Bild wird ein eigener Beleg. Betreff und Anfang des
+  Mail-Texts gehen als Kontext an Gemini. Eine Mail ohne Anhang wird ein Text-Beleg.
+- **Übersprungen:** Logos und kleine Bilder, AGB-, Widerrufs- und Datenschutz-PDFs, Signaturen,
+  Kalender- und Kontaktdateien. Archive (ZIP) und Office-Dateien werden nicht unterstützt; die
+  Karte zeigt dann „⚠️ 1 Anhang übersprungen“. Der Typ wird am Inhalt erkannt, nicht an der
+  Endung.
+- **Wer einliefern darf:** Nur Adressen aus `email.allowed_senders`, und nur wenn der
+  Mail-Server des Postfachs die Herkunft bestätigt hat (DKIM/DMARC, Header
+  `Authentication-Results`). Ein gefälschter Absender reicht nicht. Abgelehnte Mails kommen in den
+  Ordner `StashBot/Abgelehnt`, und du bekommst eine kurze Meldung („📧 Mail von … abgelehnt:
+  Absender nicht erlaubt“).
+- **Private-Modus:** gilt nicht für Mails. Auch während `/private` fragt der Bot „wohin damit?“,
+  und in den Vault kommt nie eine Mail.
+- **Danach:** Verarbeitete Mails liegen im Ordner `StashBot/Verarbeitet` und werden nach
+  `email.delete_after_days` (30) Tagen gelöscht, ebenso abgelehnte. Bei Gmail landen sie dann im
+  Papierkorb und verschwinden dort nach weiteren 30 Tagen.
+- Eine Mail, die doppelt ankommt, ergibt nur eine Karte. Läuft der Server nicht, bleiben die
+  Mails im Postfach und kommen beim nächsten Start.
+
+**E-Mail-Eingang einrichten (einmalig):**
+
+1. **Eigenes Postfach anlegen**, z. B. ein neues Gmail-Konto nur für den Bot. Nie dein
+   Haupt-Postfach: Der Bot hat vollen Zugriff auf das Postfach, das er liest.
+2. Im neuen Konto die **Bestätigung in zwei Schritten** einschalten
+   (myaccount.google.com → Sicherheit), dann unter **myaccount.google.com/apppasswords** ein
+   App-Passwort „StashBot“ erstellen. Die 16 Zeichen ohne Leerzeichen notieren. IMAP ist bei
+   Gmail immer eingeschaltet.
+3. In `~/stash-bot/config.toml` oben eintragen:
+   `email.username = "dein-bot@gmail.com"`, `email.password = "…"` (das App-Passwort) und
+   `email.allowed_senders = ["du@gmail.com"]` (die Adresse(n), von denen du weiterleitest). In
+   Teil 2 `email.enabled = true` setzen.
+4. `.venv/bin/stashbot check-config` → Zeile „E-Mail-Eingang“ prüfen, dann
+   `sudo bash deploy/update.sh --config` (Abschnitt 8.1).
+5. Eine Rechnung an die Bot-Adresse weiterleiten, dann `sudo stashbot-admin email test`
+   ausführen. Der Befehl meldet sich an, legt die beiden Ordner an, zählt die wartenden Mails
+   und zeigt die `authserv-id` der neuesten Mail; sie muss zu `email.trusted_authserv_id` passen
+   (Gmail: `mx.google.com`). Er verarbeitet nichts; die Karte kommt beim nächsten Abruf.
+
+Andere Anbieter (mailbox.org, Posteo, GMX …) gehen genauso: `email.imap_host` und
+`email.trusted_authserv_id` anpassen. Den richtigen Wert für Letzteres zeigt `email test`.
+
+**Automatisch weiterleiten (optional):** Eine Weiterleitungsregel im Haupt-Postfach (z. B. Gmail-
+Filter „von rechnung@shop.de → weiterleiten“) behält den **ursprünglichen Absender**. Darum muss
+dann die Adresse des Shops in `email.allowed_senders` stehen, nicht deine. Beim Einrichten der
+Weiterleitung schickt Gmail einen Bestätigungscode an die Bot-Adresse; diese Mail lehnt der Bot ab.
+Du findest sie im Webmail des Bot-Kontos im Ordner `StashBot/Abgelehnt`. Das klappt nur bei
+Absendern, die ihre Mails mit DKIM signieren (große Shops und Versorger tun das); sonst lehnt der
+Bot ab, und du leitest diese Mails von Hand weiter.
+
+**Grenzen:** Ein Postfach, Mails bis `email.max_mail_mb` (25 MB), bis zu 5 Minuten Verzögerung,
+höchstens 20 Mails pro Abruf. Mail-Inhalte stehen nie im Log, nur interne Nummern.
+
 ### Web-App
 
 - **Übersicht:** Monatssaldo, 12-Monats-Verlauf, Ausgaben nach Kategorie
@@ -619,6 +682,7 @@ sudo stashbot-admin hash-password              # neuen Web-Passwort-Hash erzeuge
 sudo stashbot-admin calendar auth              # bei Google anmelden (Termine)
 sudo stashbot-admin calendar test              # Test-Termin anlegen und wieder löschen
 sudo stashbot-admin calendar status            # Google-Verbindung prüfen
+sudo stashbot-admin email test                 # Bot-Postfach: Anmeldung, Ordner, wartende Mails
 ```
 
 Logs:
@@ -645,6 +709,9 @@ Die Logs enthalten keine Inhalte, keine Secrets und beim Vault nur Item-IDs.
 | Termine kommen nicht in Google | `sudo stashbot-admin calendar status`. „nicht angemeldet“ oder „abgelaufen“ → `sudo stashbot-admin calendar auth`. Statusseite zeigt, wie viele Termine warten |
 | `calendar auth`: „kein Refresh-Token“ | Unter myaccount.google.com/permissions „StashBot“ entfernen und erneut anmelden |
 | Anmeldung läuft nach 7 Tagen ab | Die App steht in der Cloud Console noch auf „Test“: auf „In Produktion“ stellen, neu anmelden |
+| Mails kommen nicht an | `sudo stashbot-admin email test`. „Anmeldung abgelehnt“ → App-Passwort neu erstellen und eintragen. `check-config` zeigt fehlende Werte |
+| Jede Mail wird abgelehnt: „Absender nicht erlaubt“ | Die Absender-Adresse fehlt in `email.allowed_senders`; bei automatischer Weiterleitung ist das die Adresse des Shops |
+| Jede Mail wird abgelehnt: „Authentifizierung fehlt“ | `email.trusted_authserv_id` passt nicht zum Anbieter; `email test` zeigt den richtigen Wert |
 | Passphrase vergessen | `sudo stashbot-admin vault recover` mit dem Recovery-Key |
 
 ---

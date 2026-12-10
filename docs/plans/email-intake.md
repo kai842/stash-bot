@@ -229,10 +229,27 @@ email.notify_chat_id = 0       # 0 = erste allowed_chat_id
   - **Vorgezogen aus EM4:** `EmailSettings` (alle Felder aus §3.4, `email.password` im
     Log-Filter), weil der Poller sie braucht. Validierung, `check-config`, `email test`,
     Beispiel-Config und README bleiben in EM4.
-- [ ] **EM4 – Config, CLI, Doku:** Settings + Validierung, `check-config`, `email test`,
+- [x] **EM4 – Config, CLI, Doku:** Settings + Validierung, `check-config`, `email test`,
   README-Abschnitt „E-Mail-Eingang“ (Postfach anlegen, 2FA + App-Passwort, IMAP aktivieren,
   `allowed_senders`, Weiterleitungsregel im Haupt-Postfach optional), PLAN.md §2/§3 ergänzen,
   AGENTS.md Regel ergänzen („Mails nie an den Vault, nie Mails senden“).
+  - `sources/email/cli.py`: `problems()` (fehlende Pflichtwerte, kein Finance/Calendar,
+    `notify_chat_id` nicht erlaubt) und `warnings()` (`require_auth = false`, Bot-Adresse als
+    Absender). `check-config` zeigt „E-Mail-Eingang: …“ und endet mit Code 1 bei Problemen; der
+    Bot startet dann ohne E-Mail-Abruf (Fehler im Log), statt gar nicht.
+  - Feldprüfung in `EmailSettings`: Absender müssen Adressen sein, Ordner nicht leer und
+    verschieden, `trusted_authserv_id` klein geschrieben.
+  - `stashbot email test`: Anmeldung, Ordner anlegen, Mails im Posteingang zählen und die
+    authserv-ids der neuesten Mail zeigen (Warnung, wenn `trusted_authserv_id` nicht dabei ist).
+    Das löst den offenen Punkt §6 „authserv-id aus einer echten Mail ablesen“.
+  - **Korrektur der Annahme „Weiterleitungsregel optional“:** Eine automatische Weiterleitung
+    (Gmail-Filter) behält den ursprünglichen Absender. Sie funktioniert nur, wenn die Adresse des
+    Shops in `allowed_senders` steht und der Shop per DKIM signiert. Das steht so im README; der
+    Bestätigungscode von Gmail landet im Ordner „Abgelehnt“.
+  - Gmail (Stand 2026-12): IMAP ist immer an, App-Passwörter gibt es für private Konten mit
+    2-Schritt-Bestätigung weiterhin (Google rät davon ab; fallen sie weg, geht ein anderer
+    Anbieter mit IMAP-Passwort, z. B. mailbox.org oder Posteo).
+  - AGENTS.md Regel 14, PLAN.md §2/§3.2/§14, README „E-Mail-Eingang“, Beispiel-Config.
 - [ ] **EM5 – Probe am Server:** Testmail weiterleiten → Karte → `/analyze now` → Review → Buchung;
   gefälschte Mail (anderer Absender) → abgelehnt.
 
