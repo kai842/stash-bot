@@ -290,10 +290,18 @@ async def test_private_command_with_text(env: VaultEnv) -> None:
 
 def test_vault_never_touches_ai_or_private_key() -> None:
     """AGENTS.md rules 2 + 4, checked statically."""
-    root = Path(__file__).resolve().parents[1] / "src" / "stashbot" / "modules" / "vault"
-    for path in root.glob("*.py"):
+    src = Path(__file__).resolve().parents[1] / "src" / "stashbot"
+    root = src / "modules" / "vault"
+    for path in [*root.glob("*.py"), *(src / "web" / "vault").glob("*.py")]:
         source = path.read_text()
-        for forbidden in ("genai", "modules.finance", "openai", "anthropic"):
+        for forbidden in (
+            "genai",
+            "stashbot.ai",
+            "modules.finance",
+            "modules.calendar",
+            "openai",
+            "anthropic",
+        ):
             assert forbidden not in source, f"{path.name} references {forbidden}"
     for bot_side in ("service.py", "module.py"):
         source = (root / bot_side).read_text()

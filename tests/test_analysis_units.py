@@ -10,10 +10,7 @@ from google.genai import types
 from PIL import Image
 from pydantic import ValidationError
 
-from stashbot.clock import FrozenClock
-from stashbot.config import ModelPrice
-from stashbot.core.db import Database
-from stashbot.modules.finance.analysis.client import (
+from stashbot.ai.client import (
     FilePart,
     GeminiClient,
     InlinePart,
@@ -26,9 +23,12 @@ from stashbot.modules.finance.analysis.client import (
     usage_from,
     with_retries,
 )
-from stashbot.modules.finance.analysis.preprocess import PreprocessError, prepare
+from stashbot.ai.preprocess import PreprocessError, prepare
+from stashbot.ai.usage import UsageRecorder, combine, cost_micros
+from stashbot.clock import FrozenClock
+from stashbot.config import ModelPrice
+from stashbot.core.db import Database
 from stashbot.modules.finance.analysis.schemas import EXTRACTION_JSON_SCHEMA, parse_extraction
-from stashbot.modules.finance.analysis.usage import UsageRecorder, combine, cost_micros
 from tests.fakes import extraction
 
 # --- schema ------------------------------------------------------------------------------------
@@ -220,7 +220,7 @@ def test_cost_micros() -> None:
 
 async def test_usage_summary(finance_db: Database, clock: FrozenClock) -> None:
     prices = {"m": ModelPrice(input_per_mtok_usd=1, output_per_mtok_usd=2)}
-    recorder = UsageRecorder(finance_db, clock, prices)
+    recorder = UsageRecorder(finance_db, clock, prices, module="finance")
     clock.set(datetime(2026, 11, 30, 12, 0, tzinfo=UTC))
     await recorder.record("extract_batch", "m", Usage(1000, 100), batch=True)
     clock.set(datetime(2026, 12, 8, 12, 0, tzinfo=UTC))

@@ -12,6 +12,8 @@ from collections.abc import Callable, Sequence
 from datetime import timedelta
 from typing import Any, ClassVar
 
+from stashbot.ai.client import GeminiClient, LLMClient, LLMUnavailableError
+from stashbot.ai.usage import UsageRecorder, combine
 from stashbot.clock import to_iso
 from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import Attachment, IntakeItem
@@ -29,13 +31,11 @@ from stashbot.core.module import (
 from stashbot.core.money import AmountError, find_amount_in_text, format_cents, parse_amount
 from stashbot.core.scheduler import JobRunStore
 from stashbot.modules.finance import cards, review_cards
-from stashbot.modules.finance.analysis.client import GeminiClient, LLMClient, LLMUnavailableError
 from stashbot.modules.finance.analysis.service import (
     AnalysisError,
     AnalysisReport,
     AnalysisService,
 )
-from stashbot.modules.finance.analysis.usage import UsageRecorder, combine
 from stashbot.modules.finance.files import FinanceFiles, sha256_hex
 from stashbot.modules.finance.ledger import Ledger
 from stashbot.modules.finance.models import AppliesTo, Receipt, ReceiptStatus
@@ -98,7 +98,7 @@ class FinanceModule(BaseModule):
             files=self._files,
             settings=ctx.settings,
             clock=ctx.clock,
-            usage=UsageRecorder(ctx.db, ctx.clock, ctx.settings.ai.prices),
+            usage=UsageRecorder(ctx.db, ctx.clock, ctx.settings.ai.prices, module=self.name),
             client_factory=self._client_factory or self._gemini_client,
         )
         self._ledger = Ledger(self._repo, self._files, ctx.settings, ctx.clock)

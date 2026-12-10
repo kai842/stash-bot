@@ -249,4 +249,13 @@ FINANCE_MIGRATIONS: tuple[Migration, ...] = (
         "batch request order for result matching",
         "ALTER TABLE ai_batch_jobs ADD COLUMN request_keys TEXT;",
     ),
+    Migration(
+        "finance",
+        4,
+        "AI batch jobs per module (shared runner in stashbot.ai)",
+        """
+ALTER TABLE ai_batch_jobs ADD COLUMN module TEXT NOT NULL DEFAULT 'finance';
+CREATE INDEX ix_ai_batch_jobs_module ON ai_batch_jobs(module, mode, state);
+""",
+    ),
 )

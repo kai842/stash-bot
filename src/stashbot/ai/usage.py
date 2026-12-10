@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
+from stashbot.ai.client import Usage
 from stashbot.clock import Clock, to_iso
 from stashbot.config import ModelPrice
 from stashbot.core.db import Database
-from stashbot.modules.finance.analysis.client import Usage
 
 Purpose = str  # extract_batch | extract_sync | correction
 
@@ -48,10 +48,23 @@ class UsageSummary:
 
 
 class UsageRecorder:
-    def __init__(self, db: Database, clock: Clock, prices: dict[str, ModelPrice]) -> None:
+    """Writes ``ai_usage`` rows for one module (``module``) and sums up all modules.
+
+    Without ``module`` it can only report (the web app's status page).
+    """
+
+    def __init__(
+        self,
+        db: Database,
+        clock: Clock,
+        prices: dict[str, ModelPrice],
+        *,
+        module: str | None = None,
+    ) -> None:
         self._db = db
         self._clock = clock
         self._prices = prices
+        self._module = module
 
     async def record(
         self,
@@ -61,18 +74,22 @@ class UsageRecorder:
         *,
         batch: bool,
         batch_job_id: int | None = None,
-        receipt_id: int | None = None,
+        item_id: int | None = None,
     ) -> None:
+        """``item_id``: the module's entity (finance: receipt), stored in ``receipt_id``."""
+        if self._module is None:
+            raise ValueError("UsageRecorder ohne Modul kann nur auswerten")
         await self._db.execute(
             "INSERT INTO ai_usage (at, module, purpose, model, batch_job_id, receipt_id,"
             " input_tokens, output_tokens, thinking_tokens, cost_usd_micros)"
-            " VALUES (?, 'finance', ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 to_iso(self._clock.now()),
+                self._module,
                 purpose,
                 model,
                 batch_job_id,
-                receipt_id,
+                item_id,
                 usage.input_tokens,
                 usage.output_tokens,
                 usage.thinking_tokens,

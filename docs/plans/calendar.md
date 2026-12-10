@@ -232,8 +232,25 @@ Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbund
 
 - [x] **K0 – Freigabe** der Entscheidungen E-K1 bis E-K8 durch den User (2026-12-10).
 - [x] **Vorher:** `docs/plans/mode-picker.md` komplett umgesetzt (2026-12-10).
-- [ ] **K1 – KI-Refactor:** `stashbot/ai/` + `BatchRunner` + Finance-Adapter, Migration
+- [x] **K1 – KI-Refactor:** `stashbot/ai/` + `BatchRunner` + Finance-Adapter, Migration
   `ai_batch_jobs.module`; alle bestehenden Tests grün, keine Verhaltensänderung.
+  - Umsetzung: `ai/client.py`, `ai/usage.py`, `ai/preprocess.py` (per `git mv`, Bildvorbereitung
+    braucht Calendar auch), neu `ai/runner.py` (`BatchRunner[ItemT]`, `BatchAdapter`-Protokoll,
+    `AnalysisReport`, `SubmitResult`, `Job`, `AnalysisError`). Adapter-Methoden: `item_id`,
+    `request_key`, `pending_items`, `build_request(item, upload)`, `mark_submitted` (in der
+    Runner-Transaktion), `submitted_items`, `item_for_key`, `start_sync_attempt`, `apply`,
+    `handle_failure` → `"failed"|"retrying"|None`, `fail_now`.
+  - Finance: `FinanceAdapter` + `AnalysisService` als Fassade mit unveränderter Schnittstelle
+    (Tests unverändert bis auf Importpfade und einen Test, der ein privates Attribut setzt).
+  - Migration `finance` v4: `ai_batch_jobs.module TEXT NOT NULL DEFAULT 'finance'` + Index.
+    Runner filtert Jobs, Polling, Abgleich und Aufräumen nach Modul.
+  - `UsageRecorder(..., module=…)` schreibt den Modulnamen in `ai_usage.module`.
+  - Kleinigkeit: Platzhalter-`display_name` beim Anlegen ist jetzt eine UUID statt Zeitstempel
+    (zwei Module könnten sonst im selben Moment kollidieren); danach wie bisher `stashbot-<id>`.
+  - Import-Test: Vault **und Web-Vault** dürfen `stashbot.ai` nicht importieren.
+  - **Offener Punkt für K2:** `ai_batch_jobs` und `ai_usage` werden von den *Finance*-
+    Migrationen angelegt. Calendar braucht sie auch → Calendar setzt Finance voraus, oder die
+    Tabellen bekommen eine eigene Migrationsgruppe (Vorschlag siehe Bericht).
 - [ ] **K2 – Modul-Gerüst & Eingang:** Schema, `📅 Termin` in der Modus-Auswahl (`pickable`),
   Inbox-Ablage, Ack (editiert die Auswahl-Karte), Verwerfen, Routing-Tests (Private-Modus an →
   Vault, nie Termin; `#termin` ist kein Tag).

@@ -15,8 +15,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import FormData, UploadFile
 from starlette.responses import FileResponse, Response
 
+from stashbot.ai.usage import UsageRecorder, combine
 from stashbot.core.money import AmountError, parse_amount
-from stashbot.modules.finance.analysis.usage import UsageRecorder, combine
 from stashbot.modules.finance.files import UnsafePathError, sha256_hex, sniff_mime
 from stashbot.modules.finance.models import TYPE_LABELS
 from stashbot.modules.finance.repo import CategoryNameError, clean_category_name

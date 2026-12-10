@@ -1,8 +1,7 @@
-"""LLM client interface for receipt analysis + the Gemini implementation (``google-genai``).
+"""LLM client interface + the Gemini implementation (``google-genai``).
 
-The rest of the finance module only sees :class:`LLMClient` and these plain dataclasses, so
-tests run against a fake and a different provider could be added later. Only the finance
-module may import this (AGENTS.md rule 2: never the vault).
+Modules only see :class:`LLMClient` and these plain dataclasses, so tests run against a fake
+and a different provider could be added later. Never imported by the vault (AGENTS.md rule 2).
 """
 
 from __future__ import annotations

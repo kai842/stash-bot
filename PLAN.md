@@ -51,29 +51,39 @@ stash-bot/
 ├── pyproject.toml              # hatchling, Entry-Point `stashbot`
 ├── config.example.toml
 ├── PLAN.md  README.md  AGENTS.md
-├── src/stashbot/
+├── src/stashbot/                # Stand 2026-12-10 (nach Modus-Auswahl und K1)
 │   ├── __main__.py             # CLI (argparse): bot | web | vault … | hash-password | db …
-│   ├── config.py               # pydantic-settings + TomlConfigSettingsSource + SecretStr
-│   ├── logging_utils.py        # SecretRedactingFilter (+ Vault-Inhalte werden nie geloggt)
+│   ├── config.py               # pydantic-settings + TomlConfigSettingsSource + SecretStr, Preise
+│   ├── logging_utils.py        # SecretRedactingFilter, leise Logger (httpx, aiosqlite, …)
 │   ├── clock.py                # Clock-Protokoll (Europe/Berlin), in Tests einfrierbar
 │   ├── core/
-│   │   ├── db.py               # aiosqlite-Verbindung, WAL, foreign_keys, busy_timeout
+│   │   ├── db.py               # aiosqlite-Verbindung, WAL, foreign_keys, secure_delete
 │   │   ├── migrations.py       # Migrationen pro Modul und DB, Tabelle schema_migrations
-│   │   ├── module.py           # StashModule-Protokoll, ModuleRegistry, ModuleContext
-│   │   ├── intake.py           # IntakeItem, Attachment (lazy fetch), IntakeSource-Protokoll
+│   │   ├── schema.py           # Core-Tabellen (chat_state, bot_messages, intake_pending, …)
+│   │   ├── module.py           # BaseModule, ModuleContext, CommandSpec, JobSpec, Events
+│   │   ├── registry.py         # verfügbare/aktivierte Module ([modules] enabled)
+│   │   ├── dispatch.py         # Dispatcher: Router → Modul, Core-Befehle/-Jobs, in:-Callbacks
+│   │   ├── intake.py           # IntakeItem, Attachment (lazy fetch, Deskriptor), JSON-Codec
 │   │   ├── router.py           # IntakeRouter (Private-Modus, Eingabe, Antwort, Claim, Auswahl)
 │   │   ├── picker.py           # Modus-Auswahl: intake_pending, Kartentext (nur Art/Anzahl)
 │   │   ├── chat_state.py       # persistente Chat-Modi und wartende Eingaben (mit Ablauf)
 │   │   ├── messages.py         # bot_messages-Zuordnung, geplante Löschungen (Sweeper)
+│   │   ├── messenger.py        # Messenger-Protokoll, Buttons, Callback-Codec (≤ 64 Bytes)
 │   │   ├── access.py           # Whitelist-Prüfung (als Erstes in jedem Handler)
 │   │   ├── scheduler.py        # JobSpec → PTB JobQueue, Nachholen verpasster Läufe
-│   │   └── money.py            # Betrag parsen/formatieren (de/en), Decimal ↔ Cents
+│   │   ├── money.py            # Betrag parsen/formatieren (de/en), Decimal ↔ Cents
+│   │   └── mime.py  paths.py   # MIME-Helfer, Datenverzeichnisse
+│   ├── ai/                     # gemeinsame KI-Schicht (Finance, Calendar) – nie für den Vault
+│   │   ├── client.py           # LLMClient-Protokoll + GeminiClient (google-genai), Retry
+│   │   ├── runner.py           # BatchRunner + BatchAdapter: Submit/Poll/Reconcile/Ingest/Sync
+│   │   ├── preprocess.py       # EXIF-Rotation, Downscale, PDF-Prüfung
+│   │   └── usage.py            # Token- und Kostenerfassung (ai_usage, pro Modul)
 │   ├── sources/
-│   │   ├── telegram/
-│   │   │   ├── app.py          # Application-Builder, Long-Polling, Handler-Registrierung
-│   │   │   ├── source.py       # Update → IntakeItem, Album-Collector (Debounce)
-│   │   │   └── ui.py           # Callback-Codec (≤ 64 Bytes), Keyboard-Helfer
-│   │   └── imap/               # (später) IMAP-Poller → IntakeItem, nur Platzhalter-Doku
+│   │   └── telegram/
+│   │       ├── app.py          # Application-Builder, Long-Polling, Gate, Handler, Jobs
+│   │       ├── source.py       # Update → IntakeItem, Album-Collector, Attachment-Deskriptor
+│   │       ├── messenger.py    # TelegramMessenger (Messenger-Protokoll über PTB)
+│   │       └── singleton.py    # Sperre gegen einen zweiten Bot-Prozess
 │   ├── modules/
 │   │   ├── vault/
 │   │   │   ├── module.py       # VaultModule (Private-Modus: /private, /done)
@@ -81,33 +91,31 @@ stash-bot/
 │   │   │   ├── keyfile.py      # vault.key lesen/schreiben (0600), init/passwd/recovery
 │   │   │   ├── store.py        # Blob-Ablage (atomar), vault.db-Index
 │   │   │   ├── service.py      # ingest(): Download → Encrypt → Verify → Delete → Ack
+│   │   │   ├── reader.py       # Entschlüsseln (nur Web-App nach Unlock und CLI)
+│   │   │   ├── models.py       # Metadaten der Einträge
 │   │   │   ├── thumbs.py       # Thumbnail im RAM (Pillow), danach verschlüsselt
-│   │   │   ├── cli.py          # stashbot vault init|passwd|recover|list|export|delete|verify
-│   │   │   └── web.py          # APIRouter /vault (Unlock, Galerie, Preview, Download)
+│   │   │   └── cli.py          # stashbot vault init|passwd|recover|list|export|delete|verify
 │   │   ├── finance/
-│   │   │   ├── module.py       # FinanceModule (wählbar in der Auswahl, Commands, Jobs)
-│   │   │   ├── models.py       # Pydantic: Receipt, Transaction, Category, ExtractionResult, Patch
+│   │   │   ├── module.py       # FinanceModule: Eingang, Eingangskarte, Befehle, Jobs
+│   │   │   ├── schema.py       # Migrationen (receipts, transactions, ai_batch_jobs, …)
+│   │   │   ├── models.py       # Pydantic: Receipt, Transaction, Category, …
 │   │   │   ├── repo.py         # SQL-Zugriff (receipts, transactions, categories, …)
-│   │   │   ├── intake.py       # Eingang → Inbox-Datei + Receipt(pending) + Karte
-│   │   │   ├── cards.py        # Texte und Keyboards für Eingangs- und Review-Karten
-│   │   │   ├── handlers.py     # Callbacks fi:* / fr:*, Befehle /analyze /review /usage /cat
+│   │   │   ├── cards.py        # Texte und Keyboards der Eingangskarte (fi:)
+│   │   │   ├── review.py  review_flow.py  review_cards.py   # Review-Runden und -Karten (fr:)
 │   │   │   ├── analysis/
-│   │   │   │   ├── client.py   # LLMClient-Protokoll + GeminiClient (google-genai)
-│   │   │   │   ├── prompt.py   # Systemprompt, JSON-Schema, Kategorienliste
-│   │   │   │   ├── preprocess.py # EXIF-Rotation, Downscale, PDF-Prüfung
-│   │   │   │   ├── batch.py    # Submit / Poll / Reconcile / Ergebnisse / Fallback
-│   │   │   │   ├── sync.py     # /analyze now, Freitext-Korrektur
-│   │   │   │   └── usage.py    # Token- und Kostenerfassung
-│   │   │   ├── review.py       # Review-Runden, Nummerierung, Aktionen, Bestätigen
+│   │   │   │   ├── service.py  # FinanceAdapter für den BatchRunner + AnalysisService
+│   │   │   │   ├── prompt.py   # Systemprompt, Kontext, Kategorienliste
+│   │   │   │   ├── schemas.py  # ExtractionResult + JSON-Schema
+│   │   │   │   └── correction.py # Freitext-Korrektur → ReceiptPatch
 │   │   │   ├── files.py        # Inbox → Archiv YYYY/MM, Löschen, Waisen-Bereinigung
 │   │   │   └── ledger.py       # Buchen, Dateiaktion, Wartung
-│   │   └── (calendar/, notes/  # später – gleiches Interface)
+│   │   └── (calendar/          # docs/plans/calendar.md – gleiches Interface)
 │   └── web/
 │       ├── app.py              # FastAPI-Factory, Middleware (Security-Header, Origin), Login
 │       ├── security.py         # argon2-cffi, Server-Side-Sessions, CSRF, Rate-Limit, Header
 │       ├── charts.py           # SVG-Diagramme
 │       ├── finance/            # routes.py (APIRouter) + data.py (SQL)
-│       ├── vault/              # routes.py, keyring.py (Schlüssel nur im RAM), notify.py
+│       ├── vault/              # routes.py (Unlock, Galerie, Upload), keyring.py (RAM), notify.py
 │       ├── templates/          # Jinja2 (base, login, finance/*, vault/*)
 │       └── static/             # app.css (handgeschrieben), vendor/htmx, sw.js, manifest, icons
 ├── tests/                      # pytest, pytest-asyncio; Fakes für Telegram, Gemini, Clock
@@ -643,8 +651,14 @@ liegt also eher zu hoch). `[ai.prices]` in der `config.toml` überschreibt oder 
 Thinking-Tokens werden als Output abgerechnet. `[ai] thinking_level` ist optional.
 
 **Datenschutz:** Ein Projekt mit Abrechnung (Paid Tier) ist Voraussetzung, nur dort gilt „keine
-Trainingsnutzung“. Daten aus dem Vault erreichen diesen Code nie, denn der `LLMClient` gehört
-ausschließlich dem Finance-Modul.
+Trainingsnutzung“. Daten aus dem Vault erreichen diesen Code nie: Die KI-Schicht
+`stashbot.ai` nutzen nur Finance und (später) Calendar; Vault und Web-Vault importieren sie nicht
+(Test `test_vault_never_touches_ai_or_private_key`).
+
+**Gemeinsamer Runner (K1, 2026-12-10):** Die Batch-Mechanik steckt in `stashbot.ai.runner`
+(`BatchRunner`). Jedes Modul liefert einen `BatchAdapter` (Finance: `FinanceAdapter` für
+Belege) und bekommt eigene Jobs (`ai_batch_jobs.module`, ein Job pro Modul und Lauf). Kosten
+landen mit dem Modulnamen in `ai_usage.module`.
 
 **Ablauf `submit_batch()`** (täglich 06:00 Europe/Berlin über `run_daily`, oder `/analyze`):
 1. Alle `pending`-Belege laden. Ist die Liste leer, endet der Lauf ohne Aufruf.

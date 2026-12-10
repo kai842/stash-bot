@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
+from stashbot.ai.client import LLMRequest, LLMResponse, Usage
 from stashbot.clock import FrozenClock
 from stashbot.config import AISettings, Settings, StorageSettings, TelegramSettings
 from stashbot.core.db import Database
@@ -20,7 +21,6 @@ from stashbot.core.intake import BotMessageRef
 from stashbot.core.messenger import CallbackData, Keyboard
 from stashbot.core.migrations import apply_migrations
 from stashbot.core.module import CallbackEvent, CommandEvent
-from stashbot.modules.finance.analysis.client import LLMRequest, LLMResponse, Usage
 from stashbot.modules.finance.ledger import AmountMissingError, NotReviewableError, title_for
 from stashbot.modules.finance.models import Receipt
 from stashbot.modules.finance.module import FinanceModule

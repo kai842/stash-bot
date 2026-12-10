@@ -1,4 +1,4 @@
-"""Prepare receipt files for the model: rotate and shrink photos, check PDFs."""
+"""Prepare files for the model: rotate and shrink photos, check PDFs."""
 
 from __future__ import annotations
 

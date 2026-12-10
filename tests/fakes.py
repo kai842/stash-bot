@@ -257,7 +257,7 @@ async def deliver(dispatcher: Dispatcher, item: IntakeItem, module: str = "finan
 import json as _json  # noqa: E402
 from collections.abc import Callable  # noqa: E402
 
-from stashbot.modules.finance.analysis.client import (  # noqa: E402
+from stashbot.ai.client import (  # noqa: E402
     BatchInfo,
     BatchResult,
     BatchState,

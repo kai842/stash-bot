@@ -15,7 +15,7 @@ PWA).
 | # | Regel |
 |---|-------|
 | 1 | **Vault ist Fail-Closed.** Eingänge im Private-Modus gehen nie an ein anderes Modul, auch nicht bei Fehlern. Bei einem Fehler bleibt die Nachricht im Chat und der User bekommt eine Meldung. |
-| 2 | **Keine KI und keine externe API im Vault.** Das Vault-Modul importiert weder `stashbot.modules.finance` noch `google.genai` noch irgendeinen LLM-Client. |
+| 2 | **Keine KI und keine externe API im Vault.** Vault-Modul und Web-Vault importieren weder `stashbot.ai` noch `stashbot.modules.finance`/`calendar` noch `google.genai` noch irgendeinen LLM-Client. |
 | 3 | **Kein Klartext des Vaults auf der Platte.** Download nur in den RAM (`bytearray`), Verschlüsselung vor dem ersten Schreibvorgang, Thumbnails im RAM. Die einzige Ausnahme ist `stashbot vault export`, und auch dann nur mit Warnung. |
 | 4 | **Der Bot-Prozess kennt den Private Key des Vaults nicht.** Er verschlüsselt nur mit dem Public Key. Entschlüsseln dürfen ausschließlich die Web-App nach dem Unlock und die CLI. |
 | 5 | **Die User-Nachricht wird erst nach geprüftem Speichern gelöscht.** Reihenfolge: Encrypt → atomar schreiben → Verify → DB-Commit → `delete_message`. |

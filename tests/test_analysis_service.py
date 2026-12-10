@@ -2,17 +2,14 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import SecretStr
 
-from stashbot.clock import FrozenClock, to_iso
-from stashbot.config import AISettings, Settings, StorageSettings
-from stashbot.core.db import Database
-from stashbot.core.migrations import apply_migrations
-from stashbot.modules.finance.analysis.client import (
+from stashbot.ai.client import (
     BatchResult,
     InlinePart,
     LLMResponse,
@@ -20,8 +17,12 @@ from stashbot.modules.finance.analysis.client import (
     TextPart,
     Usage,
 )
+from stashbot.ai.usage import UsageRecorder
+from stashbot.clock import FrozenClock, to_iso
+from stashbot.config import AISettings, Settings, StorageSettings
+from stashbot.core.db import Database
+from stashbot.core.migrations import apply_migrations
 from stashbot.modules.finance.analysis.service import AnalysisError, AnalysisService
-from stashbot.modules.finance.analysis.usage import UsageRecorder
 from stashbot.modules.finance.files import FinanceFiles, sha256_hex
 from stashbot.modules.finance.models import Receipt
 from stashbot.modules.finance.repo import FinanceRepo
@@ -95,7 +96,7 @@ def make_env(db: Database, clock: FrozenClock, tmp_path: Path, **ai: Any) -> Env
         files=files,
         settings=settings,
         clock=clock,
-        usage=UsageRecorder(db, clock, settings.ai.prices),
+        usage=UsageRecorder(db, clock, settings.ai.prices, module="finance"),
         client_factory=lambda: llm,
     )
     return Env(service, repo, files, llm, clock, db)
@@ -380,7 +381,7 @@ async def test_unavailable_without_key(
 ) -> None:
     await apply_migrations(core_db, FINANCE_MIGRATIONS, clock)
     env = make_env(core_db, clock, tmp_path)
-    env.service._settings = Settings(storage=env.service._settings.storage)  # no api key
+    env.service.runner._settings = Settings(storage=env.service._settings.storage)  # no api key
     await env.add()
     with pytest.raises(LLMUnavailableError):
         await env.service.submit_batch()
@@ -400,3 +401,30 @@ async def test_discarded_during_upload_is_not_submitted(env: Env) -> None:
     env.llm.finish(env.only_batch())
     (report,) = await env.service.poll()
     assert report.analysed == [] and (await env.receipt(rid)).status == "discarded"
+
+
+async def test_jobs_are_separated_by_module(env: Env) -> None:
+    """The shared runner only sees the jobs of its own module (stashbot.ai, K1)."""
+    now = to_iso(env.clock.now() - timedelta(hours=1))
+    for state in ("submitted", "preparing", "failed"):
+        await env.db.execute(
+            "INSERT INTO ai_batch_jobs (module, mode, display_name, remote_name, model, state,"
+            " request_count, created_at, input_file) VALUES"
+            " ('calendar', 'batch', ?, ?, 'm', ?, 1, ?, '[\"files/c1\"]')",
+            (f"stashbot-c-{state}", f"batches/c-{state}", state, now),
+        )
+    assert await env.service.open_jobs() == []
+    assert await env.service.poll() == []
+    assert await env.service.cleanup_remote_files() == 0
+    assert env.llm.calls == 0  # nothing of the other module was touched
+
+    rid = await env.add()
+    result = await env.service.submit_batch()
+    job = await env.service.job(result.job_id or 0)
+    assert job is not None and job.module == "finance"
+    (name,) = env.llm.batches
+    env.llm.finish(name)
+    await env.service.poll()
+    modules = await env.db.fetch_all("SELECT DISTINCT module FROM ai_usage")
+    assert [r[0] for r in modules] == ["finance"]
+    assert (await env.repo.receipt(rid)).status == "awaiting_review"  # type: ignore[union-attr]

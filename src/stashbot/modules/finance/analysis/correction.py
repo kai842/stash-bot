@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from stashbot.modules.finance.analysis.client import LLMRequest, TextPart
+from stashbot.ai.client import LLMRequest, TextPart
 from stashbot.modules.finance.analysis.schemas import _nullable
 from stashbot.modules.finance.models import Category, Receipt
 

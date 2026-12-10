@@ -13,13 +13,13 @@ from collections.abc import Sequence
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+from stashbot.ai.client import LLMUnavailableError
 from stashbot.core.intake import IntakeItem
 from stashbot.core.messenger import Keyboard
 from stashbot.core.mime import extension_for
 from stashbot.core.module import CallbackEvent
 from stashbot.core.money import AmountError, decimal_to_cents, format_cents, parse_amount
 from stashbot.modules.finance import review_cards
-from stashbot.modules.finance.analysis.client import LLMUnavailableError
 from stashbot.modules.finance.analysis.correction import ReceiptPatch, draft
 from stashbot.modules.finance.analysis.service import AnalysisError
 from stashbot.modules.finance.ledger import AmountMissingError, NotReviewableError
