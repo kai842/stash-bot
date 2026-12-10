@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import calendar as _calendar
 import re
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 WEEKDAYS: dict[str, int] = {
@@ -186,3 +187,40 @@ def parse_clock(text: str) -> str | None:
     if hour > 23 or minute > 59:
         return None
     return f"{hour:02d}:{minute:02d}"
+
+
+ALL_DAY_WORDS = frozenset({"ganztägig", "ganztags", "ganzer tag", "-", "–", "keine", "kein"})
+CLEAR_WORDS = frozenset({"-", "–", "keine", "kein", "keiner", "nichts", "leer", "löschen", "weg"})
+_RANGE_SPLIT = re.compile(r"\s*(?:-|–|bis)\s*")
+
+
+@dataclass(frozen=True)
+class TimeInput:
+    start: str | None  # None = all-day
+    end: str | None = None
+
+
+def parse_time_input(text: str) -> TimeInput | None:
+    """Review input for "🕐 Uhrzeit": ``14:30``, ``14 Uhr``, ``14:30-16:00``, ``von 9 bis 11``,
+    ``ganztägig``/``-``/``keine`` (→ all-day). ``None`` if not understood or end ≤ start."""
+    value = _clean(text)
+    if value in ALL_DAY_WORDS:
+        return TimeInput(None)
+    value = re.sub(r"\buhr\b", "", value.removeprefix("von ")).strip()
+    parts = _RANGE_SPLIT.split(value)
+    if any(not p for p in parts):  # "14:30-" – the end is missing
+        return None
+    if len(parts) == 1:
+        start = parse_clock(parts[0])
+        return None if start is None else TimeInput(start)
+    if len(parts) == 2:
+        start, end = parse_clock(parts[0]), parse_clock(parts[1])
+        if start is None or end is None or end <= start:
+            return None
+        return TimeInput(start, end)
+    return None
+
+
+def is_clear(text: str) -> bool:
+    """The user wants to empty an optional field ("-", "keine", "löschen")."""
+    return _clean(text) in CLEAR_WORDS

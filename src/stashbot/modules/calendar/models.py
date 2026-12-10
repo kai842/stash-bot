@@ -187,6 +187,15 @@ def parse_extraction(text: str) -> EventExtraction:
 
 EventStatus = Literal["draft", "confirmed", "synced", "sync_failed", "deleted", "undone"]
 
+EVENT_TRANSITIONS: dict[EventStatus, frozenset[EventStatus]] = {
+    "draft": frozenset({"confirmed", "deleted"}),
+    "deleted": frozenset({"draft"}),  # ↩️ until the round ends
+    "confirmed": frozenset({"synced", "sync_failed"}),
+    "sync_failed": frozenset({"synced", "confirmed"}),
+    "synced": frozenset({"undone"}),
+    "undone": frozenset(),
+}
+
 
 @dataclass(frozen=True)
 class EventDraft:
@@ -227,3 +236,26 @@ class CalEvent:
     @property
     def all_day(self) -> bool:
         return self.start_time is None
+
+    @property
+    def missing(self) -> list[str]:
+        """What has to be filled in before the event can be confirmed."""
+        fields = (("Titel", self.title), ("Datum", self.date))
+        return [label for label, value in fields if not value]
+
+
+@dataclass(frozen=True)
+class CalRound:
+    id: int
+    chat_id: int
+    started_at: str
+    closed_at: str | None
+
+
+@dataclass(frozen=True)
+class RoundStats:
+    open: int
+    confirmable: int  # drafts with title and date
+    confirmed: int
+    deleted: int
+    incomplete: list[int]  # review numbers of drafts without title or date

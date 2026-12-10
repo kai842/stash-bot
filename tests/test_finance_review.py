@@ -267,7 +267,7 @@ async def test_discard_deletes_file(env: Env) -> None:
 async def test_review_nothing_to_do(env: Env) -> None:
     await env.photo()
     (msg,) = await env.command("review")
-    assert "Nichts zu prüfen" in msg.text and "1 Beleg(e) warten" in msg.text
+    assert "Nichts zu prüfen" in msg.text and "1 Eintrag wartet noch" in msg.text
 
 
 async def test_review_round_cards_and_footer(env: Env) -> None:

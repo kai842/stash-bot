@@ -3,31 +3,41 @@
 Intake (K2): after "📅 Termin" in the mode picker the files are stored under
 ``data/calendar/inbox`` and the picker card becomes the intake card. Analysis (K3): together with
 finance in the daily batch (own job, own requests), or right away via ``/analyze now`` and
-``⚡ Jetzt analysieren``. Review (K4) and Google sync (K5) follow. Logs contain IDs only – never
-titles, places or file contents.
+``⚡ Jetzt analysieren``. Review (K4, ``review.py``): right after finance's review, or by
+``/review``. Google sync (K5) follows. Logs contain IDs only – never titles, places or file
+contents.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from typing import ClassVar
 
 from stashbot.ai.client import GeminiClient, LLMClient, LLMUnavailableError
 from stashbot.ai.runner import AnalysisError, AnalysisReport, BatchRunner
 from stashbot.ai.usage import UsageRecorder
 from stashbot.clock import to_iso
+from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import IntakeItem
 from stashbot.core.messenger import Keyboard
 from stashbot.core.migrations import Migration
 from stashbot.core.mime import analyzable, base_mime
-from stashbot.core.module import BaseModule, CallbackEvent, JobSpec, ModuleContext
-from stashbot.modules.calendar import cards
+from stashbot.core.module import (
+    BaseModule,
+    CallbackEvent,
+    JobSpec,
+    ModuleContext,
+    ReviewStart,
+)
+from stashbot.core.scheduler import JobRunStore
+from stashbot.modules.calendar import cards, review_cards
 from stashbot.modules.calendar.adapter import CalendarAdapter
 from stashbot.modules.calendar.intake import CalendarFiles, file_kind, sha256_hex
 from stashbot.modules.calendar.models import CalInput, InputFile
 from stashbot.modules.calendar.repo import CalendarRepo
+from stashbot.modules.calendar.review import CalendarReview, leading_refs
 from stashbot.modules.calendar.schema import CALENDAR_MIGRATIONS
 
 log = logging.getLogger(__name__)
@@ -36,6 +46,11 @@ UNSUPPORTED = "Für Termine nehme ich Fotos, Bilder, PDFs und Text."
 NOT_EDITABLE = "Dieser Eingang ist schon in Analyse oder erledigt."
 DISCARDED = "Verworfen – deine Nachricht bleibt im Chat."
 ANALYSIS_FAILED = "⚠️ Termin-Batch konnte nicht angelegt werden – Details im Server-Log."
+NOTE_ADDED = "🗒️ Notiz für die Termin-Analyse ergänzt."
+PICK_A_CARD = "Bitte auf die einzelne Termin-Karte im Review antworten."
+REVIEW_JOB = "calendar.review"
+# The calendar review comes right after finance's cards (and before the core reminder, +1 min).
+REVIEW_DELAY = timedelta(seconds=30)
 
 
 class CalendarModule(BaseModule):
@@ -45,14 +60,18 @@ class CalendarModule(BaseModule):
     pick_icon: ClassVar[str] = "📅"
     pick_order: ClassVar[int] = 20
     uses_ai: ClassVar[bool] = True
-    callback_prefixes: ClassVar[frozenset[str]] = frozenset({cards.INTAKE_PREFIX})
+    callback_prefixes: ClassVar[frozenset[str]] = frozenset(
+        {cards.INTAKE_PREFIX, review_cards.PREFIX}
+    )
 
     def __init__(self, client_factory: Callable[[], LLMClient] | None = None) -> None:
         super().__init__()
         self._repo: CalendarRepo | None = None
         self._files: CalendarFiles | None = None
         self._runner: BatchRunner[CalInput] | None = None
+        self._usage: UsageRecorder | None = None
         self._client_factory = client_factory  # tests inject a fake LLM client
+        self.review_flow = CalendarReview(self)
 
     def migrations(self) -> Sequence[Migration]:
         return CALENDAR_MIGRATIONS
@@ -62,12 +81,13 @@ class CalendarModule(BaseModule):
         self._repo = CalendarRepo(ctx.db, ctx.clock)
         self._files = CalendarFiles(ctx.settings.storage.calendar_dir)
         self._files.ensure()
+        self._usage = UsageRecorder(ctx.db, ctx.clock, ctx.settings.ai.prices, module=self.name)
         self._runner = BatchRunner(
             adapter=CalendarAdapter(self._repo, self._files, ctx.settings),
             db=ctx.db,
             settings=ctx.settings,
             clock=ctx.clock,
-            usage=UsageRecorder(ctx.db, ctx.clock, ctx.settings.ai.prices, module=self.name),
+            usage=self._usage,
             client_factory=self._client_factory or self._gemini_client,
         )
 
@@ -85,6 +105,12 @@ class CalendarModule(BaseModule):
         if self._runner is None:
             raise RuntimeError("Calendar-Modul nicht initialisiert")
         return self._runner
+
+    @property
+    def usage(self) -> UsageRecorder:
+        if self._usage is None:
+            raise RuntimeError("Calendar-Modul nicht initialisiert")
+        return self._usage
 
     @property
     def repo(self) -> CalendarRepo:
@@ -106,9 +132,17 @@ class CalendarModule(BaseModule):
 
     # --- intake --------------------------------------------------------------------------------
 
+    async def claims(self, item: IntakeItem) -> bool:
+        """``#T2 14:30`` refers to the current calendar review round."""
+        if item.reply_to is not None or not leading_refs(item.text):
+            return False
+        return await self.review_flow.correction_targets(item) is not None
+
     async def handle_intake(self, item: IntakeItem, *, card_message_id: int | None = None) -> None:
         """One input per item (an album is one input with several files)."""
         messenger = self.ctx.messenger
+        if card_message_id is None and await self._handle_reply(item):
+            return
         if item.attachments and not all(analyzable(a.kind, a.mime) for a in item.attachments):
             await self._show(item, card_message_id, UNSUPPORTED)
             return
@@ -160,6 +194,42 @@ class CalendarModule(BaseModule):
             item.chat_id, message_id, self.name, "intake_card", input_id
         )
 
+    async def _handle_reply(self, item: IntakeItem) -> bool:
+        """Replies and ``#T2 …``: a note for a pending input, or a correction in the review."""
+        if not item.is_text_only or not item.text:
+            return False
+        reply = item.reply_to
+        if reply is not None and reply.kind == "intake_card" and reply.ref_id is not None:
+            cal_input = await self.repo.input(reply.ref_id)
+            if cal_input is None:
+                return False
+            if cal_input.is_open:
+                await self.repo.append_caption(cal_input.id, item.text)
+                await self.refresh_intake_cards([cal_input.id])
+                await self.ctx.messenger.send_text(
+                    item.chat_id, NOTE_ADDED, reply_to=item.message_ids[0], silent=True
+                )
+                return True
+            drafts = await self.repo.events_for_input(cal_input.id, "draft")
+            if len(drafts) == 1:
+                await self.review_flow.correct(item, drafts)
+            else:
+                await self.ctx.messenger.send_text(
+                    item.chat_id, PICK_A_CARD, reply_to=item.message_ids[0]
+                )
+            return True
+        targets = await self.review_flow.correction_targets(item)
+        if targets is None:
+            return False
+        await self.review_flow.correct(item, targets)
+        return True
+
+    async def handle_input(self, state: ChatState, item: IntakeItem) -> None:
+        await self.review_flow.handle_input(state, item)
+
+    async def on_state_expired(self, state: ChatState) -> None:
+        await self.review_flow.on_state_expired(state)
+
     async def _show(self, item: IntakeItem, card_message_id: int | None, text: str) -> None:
         if card_message_id is not None:
             await self.ctx.messenger.edit_text(item.chat_id, card_message_id, text)
@@ -196,6 +266,9 @@ class CalendarModule(BaseModule):
     # --- callbacks -----------------------------------------------------------------------------
 
     async def handle_callback(self, event: CallbackEvent) -> None:
+        if event.data.prefix == review_cards.PREFIX:
+            await self.review_flow.handle_callback(event)
+            return
         messenger = self.ctx.messenger
         data = event.data
         try:
@@ -263,6 +336,12 @@ class CalendarModule(BaseModule):
                 first_delay=timedelta(seconds=75),
             ),
             JobSpec(
+                REVIEW_JOB,
+                self._job_review,
+                daily_at=_after(settings.finance.review_time, REVIEW_DELAY),
+                catch_up=True,
+            ),
+            JobSpec(
                 "calendar.maintenance",
                 self._job_maintenance,
                 daily_at=settings.finance.maintenance_time,
@@ -281,8 +360,10 @@ class CalendarModule(BaseModule):
             if now:
                 await messenger.send_text(chat_id, f"🤖 Analysiere {noun} sofort …", silent=True)
                 report = await self.runner.analyze_sync()
-                await self._after_analysis(report)
+                await self.refresh_intake_cards(report.touched + report.retrying)
                 await messenger.send_text(chat_id, await self.summary(report))
+                if report.touched:
+                    await self.review_flow.start_round(chat_id)
                 return True
             result = await self.runner.submit_batch()
         except LLMUnavailableError as exc:
@@ -315,8 +396,54 @@ class CalendarModule(BaseModule):
         return "📅 Termine: " + ", ".join(parts) + "."
 
     async def _after_analysis(self, report: AnalysisReport) -> None:
-        """Update the intake cards (the review round follows with K4)."""
+        """Update the cards; start the review if it is due (same rules as finance)."""
         await self.refresh_intake_cards(report.touched + report.retrying)
+        jobs = JobRunStore(self.ctx.db, self.ctx.clock)
+        run = await jobs.get(REVIEW_JOB)
+        due = bool(run and run.payload.get("review_due"))
+        local_now = self.ctx.clock.now().astimezone(self.ctx.settings.storage.tz)
+        late = local_now.time() >= _after(self.ctx.settings.finance.review_time, REVIEW_DELAY)
+        if due and not await self.runner.open_jobs():
+            await jobs.set_payload(REVIEW_JOB, {})
+            await self._start_review()
+        elif report.touched and late and not due:
+            await self._start_review()
+
+    async def _start_review(self) -> None:
+        chat_id = self._owner_chat()
+        if chat_id is not None:
+            await self.review_flow.start_round(chat_id)
+
+    def _owner_chat(self) -> int | None:
+        chats = self.ctx.settings.telegram.allowed_chat_ids
+        return chats[0] if chats else None
+
+    async def _job_review(self) -> None:
+        """After finance's review – or right after the batch if it is still running."""
+        if await self.runner.open_jobs():
+            await JobRunStore(self.ctx.db, self.ctx.clock).set_payload(
+                REVIEW_JOB, {"review_due": True}
+            )
+            log.info("Calendar: Review wartet auf laufenden Batch")
+            return
+        await self._start_review()
+
+    async def review(self, chat_id: int) -> ReviewStart:
+        """``/review`` (core command)."""
+        waiting = len(await self.repo.inputs_by_status("pending", "batch_submitted"))
+        return ReviewStart(shown=await self.review_flow.start_round(chat_id), waiting=waiting)
+
+    async def on_confirmed(self, event_id: int) -> None:
+        """A confirmed event; the Google sync follows with K5."""
+        return None
+
+    async def finish_inputs(self) -> None:
+        """Inputs without open drafts are done: their files go (no archive)."""
+        for cal_input in await self.repo.finish_inputs():
+            for f in cal_input.files:
+                self.files.delete(f.path)
+            log.info("Calendar: Eingang %d erledigt", cal_input.id)
+            await self.refresh_intake_cards([cal_input.id])
 
     async def _job_analysis(self) -> None:
         try:
@@ -338,6 +465,7 @@ class CalendarModule(BaseModule):
             await self._after_analysis(report)
 
     async def _job_maintenance(self) -> None:
+        await self.finish_inputs()
         await self.runner.cleanup_remote_files()
 
     async def _notify(self, text: str) -> None:
@@ -347,3 +475,7 @@ class CalendarModule(BaseModule):
 
 def _inputs(n: int, *, prefix: str = "") -> str:
     return f"1 {prefix}Eingang" if n == 1 else f"{n} {prefix}Eingänge"
+
+
+def _after(moment: time, delta: timedelta) -> time:
+    return (datetime.combine(date(2000, 1, 1), moment) + delta).time()

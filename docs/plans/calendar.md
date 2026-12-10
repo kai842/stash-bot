@@ -304,8 +304,41 @@ Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbund
     neue Einstellung.
   - Das Review (09:00, nach Finance) startet erst mit K4; bis dahin bleiben analysierte Eingänge
     liegen (Modul ist in Produktion noch nicht aktiviert).
-- [ ] **K4 – Review in Telegram:** Runden, Karten, alle Buttons, ForceReply-Eingaben, `parse.py`
+- [x] **K4 – Review in Telegram:** Runden, Karten, alle Buttons, ForceReply-Eingaben, `parse.py`
   (Tabelle mit ≥ 40 Fällen), Freitext-Patch, Ergänzen, Löschen, „Alle übernehmen“.
+  - Neu: `review.py` (`CalendarReview`), `review_cards.py`, `correction.py`; Repo um Runden,
+    Statuswechsel der Termine, Nummerierung und Statistik erweitert.
+  - **Planänderung Nummern:** Termine heißen **`#T1`, `#T2` …**, weil Finance `#1 …` schon für
+    Belege der laufenden Runde beansprucht. `#T2 14:30` ist eindeutig; `#2` bleibt bei Finance.
+  - **Planänderung `/review`:** wie `/analyze` ein Core-Befehl (`BaseModule.review` →
+    `ReviewStart`); Finance zuerst, dann Termine. Nichts offen → eine Meldung „Nichts zu
+    prüfen“. Finance' `ReviewFlow` heißt jetzt `review_flow` (Namenskonflikt mit dem Hook).
+  - Zeitpunkt: Job `calendar.review` um `finance.review_time` + 30 s (nach den Finance-Karten,
+    vor der Erinnerung an offene Auswahlen um + 1 min); läuft der Termin-Batch noch, startet das
+    Review direkt nach der Auswertung (gleiche Regeln wie Finance). `/analyze now` startet die
+    Termin-Runde sofort.
+  - Reihenfolge in der Runde: nach Eingang, dann chronologisch (ganztägig vor Uhrzeit).
+    Eingänge ohne erkannte Termine oder mit gescheiterter Analyse bekommen einen leeren
+    Entwurf mit Hinweis zum Selbst-Ausfüllen.
+  - Karte: `✅ Übernehmen · ✏️ Titel · 📅 Datum · 🕐 Uhrzeit · ⏱ Ende · 📍 Ort · 🖼️ Quelle ·
+    ➕ Termin · 🗑️ Löschen`. Ohne Ende: „14:30–15:30 (Ende geschätzt)“ aus
+    `calendar.default_duration_minutes`.
+  - `✅` mit fehlendem Titel/Datum fragt nacheinander nach beidem und übernimmt danach
+    automatisch. Eingaben über `parse.py`: Datum, Uhrzeit (`14-16 Uhr`, `ganztägig`), Ende
+    (`-` = Standarddauer), Ort (`-` = keiner); Ungültiges → Hinweis, die Eingabe bleibt offen.
+    Frage und Antwort werden danach gelöscht.
+  - Löschen: Status `deleted`, `↩️ Wiederherstellen` bis zur nächsten Runde.
+  - „Alle übernehmen“: zwei Taps, überspringt Unvollständige und nennt sie in der Fußzeile.
+  - Korrekturen: Antwort auf Karte/Frage oder `#T2 …`. Nur ein Datum oder eine Uhrzeit → ohne
+    KI über `parse.py`; sonst ein synchroner Gemini-Aufruf nur mit den Entwürfen als JSON →
+    `EventPatch` (Titel, Datum, Zeiten, ganztägig, Ort, Notiz, `delete`) plus `add` (neue
+    Termine mit Titel und Datum). Kosten als `correction` in `ai_usage`.
+  - Antwort auf die Eingangskarte: noch nicht analysiert → Notiz für die Analyse (ergänzt die
+    Caption, ersetzt das K2-Verhalten „neuer Eingang“); analysiert mit genau einem Entwurf →
+    Korrektur; mit mehreren → Hinweis, auf die einzelne Karte zu antworten.
+  - `🖼️ Quelle` schickt Foto/PDF bzw. den Text, gelöscht nach 10 min. Ein Eingang ohne offene
+    Entwürfe wird beim nächsten Review bzw. in der Wartung `done`; seine Dateien werden gelöscht.
+  - Übernommene Termine stehen auf `confirmed`; Google kommt mit K5 (`on_confirmed`-Hook).
 - [ ] **K5 – Google-Sync:** OAuth-CLI, Token-Refresh, Insert mit fester ID, 409-Handling,
   Erinnerungen, Ganztag, Retry-Job, Rückgängig. Tests mit `httpx.MockTransport` (offline).
 - [ ] **K6 – Betrieb & Doku:** Backup um `calendar/`, README (Einrichtung Google, Nutzung,

@@ -23,6 +23,7 @@ from stashbot.modules.calendar.models import CalInput
 from stashbot.modules.calendar.module import (
     DISCARDED,
     NOT_EDITABLE,
+    NOTE_ADDED,
     UNSUPPORTED,
     CalendarModule,
 )
@@ -220,17 +221,17 @@ async def test_hashtag_termin_is_no_shortcut(env: Env) -> None:
     assert [c.text for c in env.messenger.sent] == ["📥 Text – wohin damit?"] * 3
 
 
-async def test_reply_to_intake_card_is_a_new_input(env: Env) -> None:
-    await deliver(env.dispatcher, make_item(attachments=[PHOTO]), module="calendar")
+async def test_reply_to_pending_intake_card_adds_a_note(env: Env) -> None:
+    await deliver(env.dispatcher, make_item("Flyer", attachments=[PHOTO]), module="calendar")
     card_id = env.messenger.edits[-1][1]
     await env.dispatcher.handle_item(
         make_item("Zahnarzt", message_id=30, reply_to=BotMessageRef("calendar", "intake_card", 1))
     )
-    second = await env.input(2)
-    assert second.caption_text == "Zahnarzt"
-    card = env.messenger.sent[-1]
-    assert card.reply_to == 30 and card.message_id != card_id
-    assert "Termin-Eingang #2" in card.text
+    assert await env.calendar.repo.input(2) is None  # no new input
+    assert (await env.input(1)).caption_text == "Flyer\nZahnarzt"
+    assert env.messenger.sent[-1].text == NOTE_ADDED and env.messenger.sent[-1].reply_to == 30
+    edited = [e for e in env.messenger.edits if e[1] == card_id][-1]
+    assert "Zahnarzt" in edited[2]
 
 
 async def test_help_lists_termin(env: Env) -> None:

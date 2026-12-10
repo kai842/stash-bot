@@ -27,6 +27,7 @@ from stashbot.core.module import (
     CommandSpec,
     JobSpec,
     ModuleContext,
+    ReviewStart,
 )
 from stashbot.core.money import AmountError, find_amount_in_text, format_cents, parse_amount
 from stashbot.core.scheduler import JobRunStore
@@ -80,7 +81,7 @@ class FinanceModule(BaseModule):
         self._analysis: AnalysisService | None = None
         self._ledger: Ledger | None = None
         self._reviews: ReviewStore | None = None
-        self.review = ReviewFlow(self)
+        self.review_flow = ReviewFlow(self)
         self._client_factory = client_factory  # tests inject a fake LLM client
 
     def migrations(self) -> Sequence[Migration]:
@@ -149,15 +150,15 @@ class FinanceModule(BaseModule):
 
     async def claims(self, item: IntakeItem) -> bool:
         """``#2 Betrag 12,50`` refers to the current review round."""
-        return await self.review.claims(item)
+        return await self.review_flow.claims(item)
 
     async def handle_intake(self, item: IntakeItem, *, card_message_id: int | None = None) -> None:
         """A new receipt; ``card_message_id`` (mode picker) becomes the first intake card."""
         if card_message_id is None:
             # Replies and "#n …" claims; an item from the mode picker is always a new receipt.
-            targets = await self.review.correction_targets(item)
+            targets = await self.review_flow.correction_targets(item)
             if targets is not None:
-                await self.review.correct(item, targets)
+                await self.review_flow.correct(item, targets)
                 return
         if item.attachments and not all(self.supports(a) for a in item.attachments):
             if card_message_id is not None:
@@ -297,7 +298,7 @@ class FinanceModule(BaseModule):
 
     async def handle_callback(self, event: CallbackEvent) -> None:
         if event.data.prefix == review_cards.PREFIX:
-            await self.review.handle_callback(event)
+            await self.review_flow.handle_callback(event)
             return
         messenger = self.ctx.messenger
         data = event.data
@@ -468,12 +469,14 @@ class FinanceModule(BaseModule):
         card_id = state.payload.get("card_id")
         if state.payload.get("card") == "review":
             if card_id:
-                await self.review.refresh(receipt.id, chat_id=item.chat_id, message_id=int(card_id))
+                await self.review_flow.refresh(
+                    receipt.id, chat_id=item.chat_id, message_id=int(card_id)
+                )
             if state.payload.get("confirm_after") and state.action == "amount":
-                booked = await self.review.confirm_after_input(receipt.id)
+                booked = await self.review_flow.confirm_after_input(receipt.id)
                 confirmation += f" · {booked}" if booked else ""
             else:
-                await self.review.after_change(receipt)
+                await self.review_flow.after_change(receipt)
         elif card_id:
             await self._refresh(receipt.id, item.chat_id, int(card_id))
         await self.ctx.messenger.send_text(item.chat_id, confirmation, silent=True)
@@ -483,7 +486,6 @@ class FinanceModule(BaseModule):
     def commands(self) -> Sequence[CommandSpec]:
         return [
             CommandSpec("cat", "Kategorien anzeigen", self._cmd_categories),
-            CommandSpec("review", "Offene Belege prüfen und buchen", self._cmd_review),
             CommandSpec("usage", "KI-Verbrauch und Kosten", self._cmd_usage),
         ]
 
@@ -557,7 +559,7 @@ class FinanceModule(BaseModule):
         """Update the cards; start the review if it is due (PLAN.md §5.1 Phase C)."""
         await self.refresh_intake_cards(report.touched + report.retrying)
         for receipt_id in report.touched + report.retrying:
-            await self.review.refresh(receipt_id)
+            await self.review_flow.refresh(receipt_id)
         jobs = JobRunStore(self.ctx.db, self.ctx.clock)
         run = await jobs.get(REVIEW_JOB)
         due = bool(run and run.payload.get("review_due"))
@@ -572,7 +574,7 @@ class FinanceModule(BaseModule):
     async def _start_review(self) -> None:
         chat_id = self._owner_chat()
         if chat_id is not None:
-            await self.review.start_round(chat_id, announce_empty=False)
+            await self.review_flow.start_round(chat_id, announce_empty=False)
 
     def _owner_chat(self) -> int | None:
         chats = self.ctx.settings.telegram.allowed_chat_ids
@@ -592,8 +594,11 @@ class FinanceModule(BaseModule):
         await self.ledger.maintenance()
         await self.analysis.cleanup_remote_files()
 
-    async def _cmd_review(self, event: CommandEvent) -> None:
-        await self.review.start_round(event.chat_id, announce_empty=True)
+    async def review(self, chat_id: int) -> ReviewStart:
+        """``/review`` (core command)."""
+        waiting = len(await self.repo.receipts_by_status("pending", "batch_submitted"))
+        shown = await self.review_flow.start_round(chat_id, announce_empty=False)
+        return ReviewStart(shown=shown, waiting=waiting)
 
     async def _notify(self, text: str) -> None:
         for chat_id in self.ctx.settings.telegram.allowed_chat_ids[:1]:
@@ -614,7 +619,7 @@ class FinanceModule(BaseModule):
                 await self.refresh_intake_cards(report.touched + report.retrying)
                 await messenger.send_text(chat_id, sync_summary(report))
                 if report.touched:
-                    await self.review.start_round(chat_id, announce_empty=False)
+                    await self.review_flow.start_round(chat_id, announce_empty=False)
                 return True
             result = await self.analysis.submit_batch()
         except LLMUnavailableError as exc:

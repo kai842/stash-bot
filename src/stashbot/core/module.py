@@ -81,6 +81,14 @@ class JobSpec:
             raise ValueError(f"Job {self.name}: first_delay muss positiv sein")
 
 
+@dataclass(frozen=True)
+class ReviewStart:
+    """What ``BaseModule.review`` did: cards shown, items still waiting for the analysis."""
+
+    shown: int = 0
+    waiting: int = 0
+
+
 class ModuleNotReadyError(RuntimeError):
     pass
 
@@ -140,6 +148,11 @@ class BaseModule:
     async def claims(self, item: IntakeItem) -> bool:
         """Pattern rule (§3.2 step 5): claim an untagged item, e.g. "#2 Betrag 14,50"."""
         return False
+
+    async def review(self, chat_id: int) -> ReviewStart:
+        """``/review`` (core command, modules with ``uses_ai``): start a review round now. Sends
+        nothing if there is nothing to review – the core then answers once for all modules."""
+        return ReviewStart()
 
     async def handle_intake(self, item: IntakeItem, *, card_message_id: int | None = None) -> None:
         """A new item. ``card_message_id`` is the mode-picker card the module may edit into its

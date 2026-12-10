@@ -21,6 +21,7 @@ from stashbot.core.module import (
     CommandSpec,
     JobSpec,
     ModuleContext,
+    ReviewStart,
 )
 from stashbot.core.picker import PendingIntakeStore, card_text
 from stashbot.core.router import IntakeRouter
@@ -286,14 +287,37 @@ class Dispatcher:
             CommandSpec("cancel", "Laufende Eingabe oder Modus abbrechen", self._cmd_cancel),
         ]
         if any(m.uses_ai for m in self.modules):
-            commands.append(
+            commands += [
                 CommandSpec(
                     "analyze",
                     "Offene Belege/Termine analysieren (/analyze now = sofort)",
                     self._cmd_analyze,
-                )
-            )
+                ),
+                CommandSpec("review", "Offene Belege/Termine jetzt prüfen", self._cmd_review),
+            ]
         return commands
+
+    async def _cmd_review(self, event: CommandEvent) -> None:
+        """A review round in every AI module (finance first); one answer if all are empty."""
+        total = ReviewStart()
+        for module in self.modules:
+            if not module.uses_ai:
+                continue
+            try:
+                started = await module.review(event.chat_id)
+            except Exception:
+                log.exception("/review in %s fehlgeschlagen", module.name)
+                await self._safe_send(event.chat_id, ERROR_TEXT)
+                started = ReviewStart(shown=1)
+            total = ReviewStart(total.shown + started.shown, total.waiting + started.waiting)
+        if total.shown:
+            return
+        text = "Nichts zu prüfen. 👍"
+        if total.waiting == 1:
+            text += " 1 Eintrag wartet noch auf die Analyse (/analyze)."
+        elif total.waiting:
+            text += f" {total.waiting} Einträge warten noch auf die Analyse (/analyze)."
+        await self.ctx.messenger.send_text(event.chat_id, text)
 
     async def _cmd_analyze(self, event: CommandEvent) -> None:
         """Every AI module in turn; an error in one does not stop the others."""

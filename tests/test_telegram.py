@@ -213,11 +213,11 @@ async def test_runtime_post_init_wires_everything(
         assert [c.command for c in calls[0]] == [
             "help",
             "cancel",
-            "analyze",  # core command for all AI modules
+            "analyze",  # core commands for all AI modules
+            "review",
             "private",
             "done",
             "cat",
-            "review",
             "usage",
         ]
         assert (tmp_path / "data" / "vault" / "vault.db").is_file()

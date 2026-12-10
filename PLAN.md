@@ -110,7 +110,7 @@ stash-bot/
 │   │   │   │   └── correction.py # Freitext-Korrektur → ReceiptPatch
 │   │   │   ├── files.py        # Inbox → Archiv YYYY/MM, Löschen, Waisen-Bereinigung
 │   │   │   └── ledger.py       # Buchen, Dateiaktion, Wartung
-│   │   └── calendar/           # docs/plans/calendar.md (im Aufbau: Eingang, Analyse)
+│   │   └── calendar/           # docs/plans/calendar.md (im Aufbau: Eingang, Analyse, Review)
 │   │       ├── module.py       # CalendarModule: 📅 Termin in der Modus-Auswahl, Karte (ci:)
 │   │       ├── schema.py       # Migrationen (cal_inputs, cal_events, cal_review_rounds)
 │   │       ├── models.py  repo.py   # CalInput/CalEvent, KI-Ausgabe (Pydantic), SQL
@@ -119,7 +119,10 @@ stash-bot/
 │   │       ├── adapter.py      # BatchAdapter (Keys c<id>a<n>), Entwürfe + Status in 1 Transaktion
 │   │       ├── resolve.py      # Markierungs-Filter, Jahr/relative Daten, Warnungen
 │   │       ├── parse.py        # deutsche Datums-/Zeitangaben („12.3.“, „nächsten Dienstag“)
-│   │       └── cards.py        # Texte und Keyboard der Eingangskarte (⚡ analysieren, 🗑️)
+│   │       ├── cards.py        # Texte und Keyboard der Eingangskarte (⚡ analysieren, 🗑️)
+│   │       ├── review.py       # Review: Runden (#T1…), Buttons, ForceReply, Korrekturen (cr:)
+│   │       ├── review_cards.py # Texte und Keyboards der Review-Karten, Kopf, Fußzeile
+│   │       └── correction.py   # Freitext → validierter EventPatch (+ add/delete)
 │   └── web/
 │       ├── app.py              # FastAPI-Factory, Middleware (Security-Header, Origin), Login
 │       ├── security.py         # argon2-cffi, Server-Side-Sessions, CSRF, Rate-Limit, Header
@@ -729,6 +732,7 @@ Danach kommen die Review-Karten sofort.
 `/analyze` ist seit Calendar K3 ein **Core-Befehl**: Der Dispatcher ruft nacheinander
 `analyze(chat_id, now=…)` jedes Moduls mit `uses_ai` auf (Finance, dann Calendar). Jedes Modul
 meldet sich selbst; ist nirgends etwas offen, kommt eine einzige Meldung „Nichts zu analysieren“.
+Seit K4 gilt dasselbe für `/review` (`BaseModule.review(chat_id)` → `ReviewStart`).
 
 **Ausgabe-Schema (`ExtractionResult`, Pydantic, `extra='forbid'`):**
 

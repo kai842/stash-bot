@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from stashbot.modules.calendar.models import parse_extraction
-from stashbot.modules.calendar.parse import parse_clock, parse_date
+from stashbot.modules.calendar.parse import parse_clock, parse_date, parse_time_input
 from stashbot.modules.calendar.resolve import NO_EVENTS, NO_MARKS, resolve
 
 TODAY = date(2026, 12, 9)  # a Wednesday
@@ -236,3 +236,30 @@ def test_times_are_checked() -> None:
     assert (by_title["c"].start_time, by_title["c"].end_time) == ("09:00", "10:30")
     assert by_title["d"].start_time is None and by_title["d"].end_time is None
     assert "Unsicher" in (by_title["e"].warning or "")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("14:30", ("14:30", None)),
+        ("14.30", ("14:30", None)),
+        ("14 Uhr", ("14:00", None)),
+        ("14", ("14:00", None)),
+        ("14:30-16:00", ("14:30", "16:00")),
+        ("14-16 Uhr", ("14:00", "16:00")),
+        ("von 9 bis 11", ("09:00", "11:00")),
+        ("9.15 – 10.45", ("09:15", "10:45")),
+        ("ganztägig", (None, None)),
+        ("Ganztags", (None, None)),
+        ("-", (None, None)),
+        ("keine", (None, None)),
+        ("16-14", None),
+        ("14-14", None),
+        ("abends", None),
+        ("14:30-", None),
+        ("25 Uhr", None),
+    ],
+)
+def test_parse_time_input(text: str, expected: tuple[str | None, str | None] | None) -> None:
+    parsed = parse_time_input(text)
+    assert (None if parsed is None else (parsed.start, parsed.end)) == expected
