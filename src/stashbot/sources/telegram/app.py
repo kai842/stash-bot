@@ -34,6 +34,10 @@ from stashbot.core.module import CallbackEvent, CommandEvent, JobSpec, ModuleCon
 from stashbot.core.paths import ensure_data_dirs
 from stashbot.core.registry import build_modules, core_db_migrations
 from stashbot.core.scheduler import JobRunner, JobRunStore
+from stashbot.sources.email.attachment import DESCRIPTOR_TYPE as EMAIL_DESCRIPTOR
+from stashbot.sources.email.attachment import email_restorer
+from stashbot.sources.email.poller import EmailPoller, build_poller
+from stashbot.sources.email.store import RawMailStore
 from stashbot.sources.telegram.messenger import TelegramMessenger
 from stashbot.sources.telegram.singleton import start_refusal, under_systemd
 from stashbot.sources.telegram.source import (
@@ -85,6 +89,7 @@ class BotRuntime:
         self.dispatcher: Dispatcher | None = None
         self.collector: AlbumCollector | None = None
         self.bot_messages: BotMessageStore | None = None
+        self.email: EmailPoller | None = None
 
     # --- lifecycle -----------------------------------------------------------------------------
 
@@ -105,11 +110,17 @@ class BotRuntime:
             bot_messages=self.bot_messages,
             deletions=DeletionScheduler(self.db, self.clock),
             restorers={
-                DESCRIPTOR_TYPE: lambda desc: TelegramAttachment.from_descriptor(desc, app.bot)
+                DESCRIPTOR_TYPE: lambda desc: TelegramAttachment.from_descriptor(desc, app.bot),
+                # Always registered: mails waiting for a choice stay restorable even if the
+                # e-mail intake is switched off meanwhile.
+                EMAIL_DESCRIPTOR: email_restorer(
+                    RawMailStore(settings.storage.email_pending_dir).load
+                ),
             },
         )
         self.dispatcher = Dispatcher(modules, ctx)
         await self.dispatcher.setup()
+        self.email = build_poller(settings, self.dispatcher)
         self.collector = AlbumCollector(self.dispatcher.handle_item)
 
         self._register_handlers(app)
@@ -121,7 +132,11 @@ class BotRuntime:
                 if c.show_in_menu
             ]
         )
-        log.info("Bot bereit: Module %s", ", ".join(m.name for m in modules) or "(keine)")
+        log.info(
+            "Bot bereit: Module %s%s",
+            ", ".join(m.name for m in modules) or "(keine)",
+            ", E-Mail-Eingang aktiv" if self.email is not None else "",
+        )
 
     async def post_shutdown(self, app: AppType) -> None:
         if self.collector is not None:
@@ -236,7 +251,7 @@ class BotRuntime:
             raise RuntimeError("JobQueue fehlt – python-telegram-bot[job-queue] installieren")
         tz = ZoneInfo(self.settings.storage.timezone)
         runner = JobRunner(JobRunStore(self.db, self.clock), self.clock, tz)
-        specs = self.dispatcher.jobs()
+        specs = self.dispatcher.jobs() + (self.email.jobs() if self.email is not None else [])
 
         def callback_for(spec: JobSpec) -> Any:
             async def _run(_: JobCallback) -> None:

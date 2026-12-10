@@ -2,11 +2,13 @@
 
 Order (first match wins):
 
-1. active chat mode (the vault's private mode after ``/private``) – Telegram items only
+1. active chat mode (the vault's private mode after ``/private``)
 2. pending text input requested by a module (text-only items)
 3. reply to a bot message → the module that sent it
 4. a module claims the item (pattern rule, e.g. ``#2 Betrag 3 €`` during a review)
 5. ask the user (mode picker) – there is no automatic fallback and there are no routing tags
+
+Items from other sources (e-mail) skip steps 1–4 and always go to the mode picker.
 
 The private mode comes first on purpose: while it is on, everything goes to the vault and
 nothing can end up in another module. While it is off, nothing reaches the vault at all: the
@@ -44,10 +46,13 @@ class IntakeRouter:
         )
 
     async def route(self, item: IntakeItem) -> RouteDecision | None:
-        if item.source == "telegram":
-            mode = await self._chat_state.get(item.chat_id, "mode")
-            if mode is not None and mode.module in self._by_name:
-                return RouteDecision(mode.module, "mode", item, mode)
+        if item.source != "telegram":
+            # Mails always ask: their content never steers the routing (no pending input,
+            # no claim, no private mode – e-mail is not a private channel).
+            return RouteDecision(None, "ask", item) if self._pickable else None
+        mode = await self._chat_state.get(item.chat_id, "mode")
+        if mode is not None and mode.module in self._by_name:
+            return RouteDecision(mode.module, "mode", item, mode)
 
         if item.is_text_only:
             pending = await self._chat_state.get(item.chat_id, "await_input")

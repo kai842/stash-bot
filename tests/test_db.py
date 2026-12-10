@@ -35,7 +35,7 @@ async def test_transaction_rolls_back(db: Database) -> None:
 
 async def test_core_migrations_idempotent(db: Database, clock: FrozenClock) -> None:
     ran = await apply_migrations(db, CORE_MIGRATIONS, clock)
-    assert [(m.module, m.version) for m in ran] == [("core", 1), ("core", 2)]
+    assert [(m.module, m.version) for m in ran] == [("core", 1), ("core", 2), ("core", 3)]
     assert await apply_migrations(db, CORE_MIGRATIONS, clock) == []
     tables = {r[0] for r in await db.fetch_all("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {

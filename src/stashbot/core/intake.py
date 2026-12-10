@@ -15,6 +15,7 @@ SourceName = Literal["telegram", "email"]
 # ``IntakeItem.extra`` keys of e-mail items (display only, never routing)
 EXTRA_SUBJECT = "subject"
 EXTRA_FROM = "from"
+EXTRA_NOTE = "note"  # e.g. "1 Anhang übersprungen (Archiv)" – shown on the picker card
 LABEL_SUBJECT = 80
 
 
@@ -92,15 +93,23 @@ class IntakeItem:
         return self.message_ids[0] if self.message_ids else None
 
     @property
+    def subject(self) -> str:
+        """E-mail subject on one line, shortened for cards (plain text, not escaped)."""
+        subject = " ".join(self.extra.get(EXTRA_SUBJECT, "").split()) or "(ohne Betreff)"
+        if len(subject) > LABEL_SUBJECT:
+            subject = subject[: LABEL_SUBJECT - 1] + "…"
+        return subject
+
+    @property
+    def sender(self) -> str:
+        return self.extra.get(EXTRA_FROM, "").strip()
+
+    @property
     def source_label(self) -> str | None:
         """For cards of e-mail items: ``<subject> · <sender>`` (None for Telegram)."""
         if self.source != "email":
             return None
-        subject = " ".join(self.extra.get(EXTRA_SUBJECT, "").split()) or "(ohne Betreff)"
-        if len(subject) > LABEL_SUBJECT:
-            subject = subject[: LABEL_SUBJECT - 1] + "…"
-        sender = self.extra.get(EXTRA_FROM, "").strip()
-        return f"{subject} · {sender}" if sender else subject
+        return f"{self.subject} · {self.sender}" if self.sender else self.subject
 
 
 ITEM_JSON_VERSION = 1

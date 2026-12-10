@@ -8,6 +8,7 @@ pending item survives a restart. Once decided, ``item_json`` is cleared in the s
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 from dataclasses import dataclass
@@ -18,7 +19,13 @@ import aiosqlite
 
 from stashbot.clock import Clock, from_iso, to_iso
 from stashbot.core.db import Database
-from stashbot.core.intake import AttachmentRestorers, IntakeItem, item_from_json, item_to_json
+from stashbot.core.intake import (
+    EXTRA_NOTE,
+    AttachmentRestorers,
+    IntakeItem,
+    item_from_json,
+    item_to_json,
+)
 from stashbot.core.mime import base_mime
 
 log = logging.getLogger(__name__)
@@ -191,4 +198,12 @@ def describe(item: IntakeItem) -> str:
 
 
 def card_text(item: IntakeItem) -> str:
+    if item.source == "email":
+        # Mails never go to the vault, so their subject and sender may be shown.
+        lines = [f"📧 {html.escape(item.subject)} – wohin damit?"]
+        sender = f"von {html.escape(item.sender)} · " if item.sender else ""
+        lines.append(f"{sender}{describe(item)}")
+        if note := item.extra.get(EXTRA_NOTE):
+            lines.append(f"⚠️ {html.escape(note)}")
+        return "\n".join(lines)
     return f"📥 {describe(item)} – wohin damit?"

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import html
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import date, datetime, time, timedelta
 
 from stashbot.ai.usage import UsageRecorder, usage_report
@@ -42,6 +42,9 @@ PICK_DISCARDED = "Verworfen – deine Nachricht bleibt im Chat."
 # Runs just after the daily review so that the hint appears below the review cards.
 PENDING_REMINDER_DELAY = timedelta(minutes=1)
 
+# Called with the pending id once an item was chosen or discarded (e.g. delete a stored mail).
+DecidedHook = Callable[[int], Awaitable[None]]
+
 
 class DuplicateRegistrationError(ValueError):
     pass
@@ -56,6 +59,7 @@ class Dispatcher:
         self._by_name = {m.name: m for m in self.modules}
         self._commands: dict[str, CommandSpec] = {}
         self._prefixes: dict[str, BaseModule] = {}
+        self._decided_hooks: list[DecidedHook] = []
         for spec in self._core_commands():
             self._commands[spec.name] = spec
         for module in self.modules:
@@ -137,17 +141,42 @@ class Dispatcher:
         ]
         return [choices, [Button("🗑️ Verwerfen", cb(PICKER_PREFIX, "d", pending_id))]]
 
-    async def _ask(self, item: IntakeItem) -> None:
+    def on_decided(self, hook: DecidedHook) -> None:
+        self._decided_hooks.append(hook)
+
+    async def _decided(self, pending_id: int) -> None:
+        for hook in self._decided_hooks:
+            try:
+                await hook(pending_id)
+            except Exception:
+                log.exception("Nacharbeit zur Auswahl %d fehlgeschlagen", pending_id)
+
+    async def offer(self, item: IntakeItem) -> int:
+        """Ask the user where an item belongs (sources that always ask, e.g. e-mail).
+
+        Returns the pending id. If the card cannot be sent, the pending item is discarded and
+        the error propagates, so the source can try again later.
+        """
+        if not self.router.pickable:
+            raise RuntimeError("kein Modul für die Modus-Auswahl aktiv")
+        return await self._ask(item)
+
+    async def _ask(self, item: IntakeItem) -> int:
         """Store references only (no download) and ask the user where the item belongs."""
         pending_id = await self.pending.create(item)
         log.info("Eingang %s → Auswahl %d", item.message_ids, pending_id)
-        card_id = await self.ctx.messenger.send_text(
-            item.chat_id,
-            card_text(item),
-            keyboard=self._picker_keyboard(pending_id),
-            reply_to=item.message_ids[0] if item.message_ids else None,
-        )
+        try:
+            card_id = await self.ctx.messenger.send_text(
+                item.chat_id,
+                card_text(item),
+                keyboard=self._picker_keyboard(pending_id),
+                reply_to=item.reply_target,
+            )
+        except Exception:
+            await self.pending.discard(pending_id)
+            raise
         await self.pending.set_card(pending_id, card_id)
+        return pending_id
 
     async def _on_picker_callback(self, event: CallbackEvent) -> None:
         messenger = self.ctx.messenger
@@ -190,6 +219,8 @@ class Dispatcher:
         item = await self.pending.choose(pending_id, module.name)
         if item is None:
             return False
+        # The item (incl. attachment bytes) is in RAM now; stored sources may go.
+        await self._decided(pending_id)
         # The caption was just cleared; do not leave old page versions in the WAL file.
         await self.pending.checkpoint()
         log.info("Auswahl %d → %s", pending_id, module.name)
@@ -214,6 +245,7 @@ class Dispatcher:
             return False
         if await self.pending.discard(pending_id) is None:
             return False
+        await self._decided(pending_id)
         if pending.card_message_id is not None:
             await self.ctx.deletions.schedule(chat_id, pending.card_message_id, timedelta(0))
         return True

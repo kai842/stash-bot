@@ -115,6 +115,11 @@ class StorageSettings(BaseModel):
     def tmp_dir(self) -> Path:
         return self.data_dir / "tmp"
 
+    @property
+    def email_pending_dir(self) -> Path:
+        """Raw mails waiting for the mode picker (deleted after the choice)."""
+        return self.data_dir / "email" / "pending"
+
 
 class VaultSettings(BaseModel):
     private_mode_minutes: int = Field(default=10, ge=1, le=240)
@@ -173,6 +178,38 @@ class CalendarSettings(BaseModel):
             if not 0 <= minutes <= MAX_REMINDER_MINUTES:
                 raise ValueError(f"Erinnerung {minutes} min: erlaubt sind 0–{MAX_REMINDER_MINUTES}")
         return sorted(set(value), reverse=True)
+
+
+class EmailSettings(BaseModel):
+    """IMAP intake (docs/plans/email-intake.md §3.4): a mailbox of its own, never the user's."""
+
+    enabled: bool = False
+    username: str | None = None
+    password: SecretStr | None = None  # app password
+    allowed_senders: list[str] = Field(default_factory=list)
+    imap_host: str = "imap.gmail.com"
+    imap_port: int = Field(default=993, ge=1, le=65535)
+    folder: str = "INBOX"
+    processed_folder: str = "StashBot/Verarbeitet"
+    rejected_folder: str = "StashBot/Abgelehnt"
+    trusted_authserv_id: str = "mx.google.com"
+    require_auth: bool = True
+    poll_minutes: int = Field(default=5, ge=1, le=24 * 60)
+    delete_after_days: int = Field(default=30, ge=1, le=3650)
+    max_mail_mb: int = Field(default=25, ge=1, le=100)
+    notify_chat_id: int = 0  # 0 = first telegram.allowed_chat_ids
+
+    _normalize = field_validator("username", "password", mode="before")(_empty_to_none)
+
+    @field_validator("allowed_senders")
+    @classmethod
+    def _lower(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(v.strip().lower() for v in value if v.strip()))
+
+    def notify_chat(self, allowed_chat_ids: list[int]) -> int | None:
+        if self.notify_chat_id:
+            return self.notify_chat_id
+        return allowed_chat_ids[0] if allowed_chat_ids else None
 
 
 class ModelPrice(BaseModel):
@@ -256,6 +293,7 @@ class Settings(BaseSettings):
     vault: VaultSettings = Field(default_factory=VaultSettings)
     finance: FinanceSettings = Field(default_factory=FinanceSettings)
     calendar: CalendarSettings = Field(default_factory=CalendarSettings)
+    email: EmailSettings = Field(default_factory=EmailSettings)
     ai: AISettings = Field(default_factory=AISettings)
     web: WebSettings = Field(default_factory=WebSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
@@ -283,6 +321,7 @@ class Settings(BaseSettings):
             self.ai.api_key,
             self.web.password_hash,
             self.calendar.client_secret,
+            self.email.password,
         )
         return [s.get_secret_value() for s in candidates if s is not None]
 

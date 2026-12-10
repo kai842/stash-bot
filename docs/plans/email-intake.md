@@ -195,11 +195,40 @@ email.notify_chat_id = 0       # 0 = erste allowed_chat_id
   - Jeder Anhang wird ein eigener Beleg. Die erste Karte ersetzt die Auswahl-Karte, die weiteren
     werden ohne Antwortbezug gesendet. Betreff und Mail-Text (erste 2 000 Zeichen) gehen als
     Caption an jeden Beleg. Eine Mail ohne Anhang wird ein Text-Beleg aus Betreff und Text.
-- [ ] **EM3 – Poller & Zustand:** `email_messages`-Migration, IMAP-Client hinter einem Protokoll
+- [x] **EM3 – Poller & Zustand:** `email_messages`-Migration, IMAP-Client hinter einem Protokoll
   (`MailboxClient`) mit Fake im Test, Move/Fallback, Idempotenz nach Absturz. Routing:
   immer Modus-Auswahl (Termin-Button nur, wenn `calendar` aktiv), auch bei aktivem Private-Modus. Mail-Anhänge (`EmailAttachment`) müssen sich für `intake_pending` serialisieren
   lassen: Rohmail bis zur Auswahl in `data/email/pending/<id>.eml` (0600) ablegen und danach löschen,
   da IMAP-UIDs sich durch das Verschieben ändern.
+  - Neu: `sources/email/mailbox.py` (`Mailbox`/`MailboxClient`-Protokoll, `ImapClient` mit
+    stdlib `imaplib` über `asyncio.to_thread`), `store.py` (`EmailStore`, `RawMailStore`) und
+    `poller.py` (`EmailPoller`, Jobs `email.poll` alle `poll_minutes`, erster Lauf nach 30 s, und
+    `email.maintenance` täglich zur `finance.maintenance_time`). Core-Migration v3 legt
+    `email_messages` an.
+  - **Ergänzung Schema:** Statt `receipt_ids` speichert die Tabelle `pending_id` (die Mail wird
+    zur Modus-Auswahl, Belege entstehen erst nach der Wahl) und `raw_stored` (liegt die Rohmail
+    noch auf der Platte?). Eine Mail wird zuerst über `(uidvalidity, uid)` wiedererkannt, ohne sie
+    erneut zu laden, danach über die Message-ID (zweite Zustellung, neue UIDVALIDITY).
+  - Ablauf: Zeile `processing` → parsen → Absender prüfen → Rohmail ablegen (nur mit Anhängen) →
+    Auswahl-Karte → `done` → verschieben. Scheitert das Senden der Karte (Telegram weg), wird die
+    Zeile wieder gelöscht und der Abruf abgebrochen; die Mail bleibt im Posteingang. `processing`
+    älter als 1 h → `failed`, Hinweis, Ordner „Abgelehnt“.
+  - Zu große Mails (`RFC822.SIZE` > `max_mail_mb`) werden gar nicht heruntergeladen.
+  - Router: Mails überspringen Private-Modus, wartende Eingaben, Antworten und Claims und gehen
+    immer in die Modus-Auswahl. `Dispatcher.offer()` liefert die Auswahl-ID; ein Hook nach der
+    Entscheidung (Wahl oder Verwerfen) löscht die Rohmail, jeder Abruf räumt zusätzlich auf.
+  - Auswahl-Karte: „📧 <Betreff> – wohin damit?“, zweite Zeile „von <Absender> · <Inhalt>“,
+    ggf. „⚠️ 1 Anhang übersprungen: Archiv …“. Betreff und Absender dürfen dort stehen, weil
+    Mails nie in den Vault gehen.
+  - Löschen auf dem Server: Gibt es einen Ordner mit `\Trash`-Attribut (Gmail), wird dorthin
+    verschoben (`\Deleted` entfernt bei Gmail nur das Label), sonst `\Deleted` + `EXPUNGE`.
+    Die Wartung löscht nach `delete_after_days` auch im Ordner „Abgelehnt“ (Plan: nur
+    „Verarbeitet“), damit gefälschte Mails nicht ewig liegen.
+  - Login abgelehnt → Hinweis höchstens alle 6 h (Zeitpunkt in `job_runs.payload`); reine
+    Verbindungsfehler nur ins Log.
+  - **Vorgezogen aus EM4:** `EmailSettings` (alle Felder aus §3.4, `email.password` im
+    Log-Filter), weil der Poller sie braucht. Validierung, `check-config`, `email test`,
+    Beispiel-Config und README bleiben in EM4.
 - [ ] **EM4 – Config, CLI, Doku:** Settings + Validierung, `check-config`, `email test`,
   README-Abschnitt „E-Mail-Eingang“ (Postfach anlegen, 2FA + App-Passwort, IMAP aktivieren,
   `allowed_senders`, Weiterleitungsregel im Haupt-Postfach optional), PLAN.md §2/§3 ergänzen,

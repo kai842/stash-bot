@@ -88,4 +88,26 @@ CREATE TABLE intake_pending (
 CREATE INDEX ix_intake_pending_open ON intake_pending(status, chat_id);
 """,
     ),
+    Migration(
+        module="core",
+        version=3,
+        description="e-mail intake: one row per fetched mail (idempotent polling)",
+        sql="""
+CREATE TABLE email_messages (
+  id INTEGER PRIMARY KEY,
+  message_id TEXT NOT NULL UNIQUE,
+  uidvalidity INTEGER NOT NULL,
+  uid INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('processing', 'done', 'rejected', 'failed')),
+  reason TEXT,
+  pending_id INTEGER,
+  raw_stored INTEGER NOT NULL DEFAULT 0,
+  received_at TEXT NOT NULL,
+  processed_at TEXT,
+  moved_at TEXT
+);
+CREATE INDEX ix_email_messages_uid ON email_messages(uidvalidity, uid);
+CREATE INDEX ix_email_messages_pending ON email_messages(pending_id);
+""",
+    ),
 )
