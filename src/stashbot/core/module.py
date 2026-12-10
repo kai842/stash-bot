@@ -93,7 +93,9 @@ class BaseModule:
     pickable: ClassVar[bool] = False
     pick_label: ClassVar[str] = ""
     pick_icon: ClassVar[str] = ""
-    pick_order: ClassVar[int] = 100  # Finanzen 10, Termin 20, Vault 30
+    pick_order: ClassVar[int] = 100  # Finanzen 10, Termin 20
+    # Needs the shared AI tables (``stashbot.ai.schema``). Never the vault.
+    uses_ai: ClassVar[bool] = False
     callback_prefixes: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self) -> None:

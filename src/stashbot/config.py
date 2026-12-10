@@ -30,7 +30,7 @@ DEFAULT_CONFIG_PATH = Path("config.toml")
 
 _active_config_path: ContextVar[Path | None] = ContextVar("_active_config_path", default=None)
 
-ModuleName = Literal["vault", "finance"]
+ModuleName = Literal["vault", "finance", "calendar"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
@@ -108,6 +108,10 @@ class StorageSettings(BaseModel):
         return self.data_dir / "finance"
 
     @property
+    def calendar_dir(self) -> Path:
+        return self.data_dir / "calendar"
+
+    @property
     def tmp_dir(self) -> Path:
         return self.data_dir / "tmp"
 
@@ -137,6 +141,38 @@ class FinanceSettings(BaseModel):
         if len(value) != 3 or not value.isalpha():
             raise ValueError("default_currency muss ein ISO-4217-Code sein, z. B. EUR")
         return value
+
+
+# Google Calendar allows at most 5 reminder overrides of 0–40320 minutes (4 weeks) each.
+MAX_REMINDERS = 5
+MAX_REMINDER_MINUTES = 40320
+
+
+def _default_reminders() -> list[int]:
+    return [10080, 1440, 60]  # 1 week, 1 day, 1 hour
+
+
+class CalendarSettings(BaseModel):
+    # OAuth client of type "Desktop app" (docs/plans/calendar.md §4.6); only needed for Google.
+    client_id: str | None = None
+    client_secret: SecretStr | None = None
+    calendar_id: str = "primary"
+    default_duration_minutes: int = Field(default=60, ge=5, le=24 * 60)
+    reminders_minutes: list[int] = Field(default_factory=_default_reminders)
+    # All-day events count from 00:00 of the day: "1 hour before" = 23:00 the evening before.
+    all_day_reminders_minutes: list[int] = Field(default_factory=_default_reminders)
+
+    _normalize = field_validator("client_id", "client_secret", mode="before")(_empty_to_none)
+
+    @field_validator("reminders_minutes", "all_day_reminders_minutes")
+    @classmethod
+    def _valid_reminders(cls, value: list[int]) -> list[int]:
+        if len(value) > MAX_REMINDERS:
+            raise ValueError(f"höchstens {MAX_REMINDERS} Erinnerungen (Google-Limit)")
+        for minutes in value:
+            if not 0 <= minutes <= MAX_REMINDER_MINUTES:
+                raise ValueError(f"Erinnerung {minutes} min: erlaubt sind 0–{MAX_REMINDER_MINUTES}")
+        return sorted(set(value), reverse=True)
 
 
 class ModelPrice(BaseModel):
@@ -219,6 +255,7 @@ class Settings(BaseSettings):
     storage: StorageSettings = Field(default_factory=StorageSettings)
     vault: VaultSettings = Field(default_factory=VaultSettings)
     finance: FinanceSettings = Field(default_factory=FinanceSettings)
+    calendar: CalendarSettings = Field(default_factory=CalendarSettings)
     ai: AISettings = Field(default_factory=AISettings)
     web: WebSettings = Field(default_factory=WebSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
@@ -241,7 +278,12 @@ class Settings(BaseSettings):
 
     def secret_values(self) -> list[str]:
         """All configured secrets, for the log redaction filter."""
-        candidates = (self.telegram.bot_token, self.ai.api_key, self.web.password_hash)
+        candidates = (
+            self.telegram.bot_token,
+            self.ai.api_key,
+            self.web.password_hash,
+            self.calendar.client_secret,
+        )
         return [s.get_secret_value() for s in candidates if s is not None]
 
 

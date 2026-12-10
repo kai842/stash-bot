@@ -248,12 +248,32 @@ Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbund
   - Kleinigkeit: Platzhalter-`display_name` beim Anlegen ist jetzt eine UUID statt Zeitstempel
     (zwei Module könnten sonst im selben Moment kollidieren); danach wie bisher `stashbot-<id>`.
   - Import-Test: Vault **und Web-Vault** dürfen `stashbot.ai` nicht importieren.
-  - **Offener Punkt für K2:** `ai_batch_jobs` und `ai_usage` werden von den *Finance*-
-    Migrationen angelegt. Calendar braucht sie auch → Calendar setzt Finance voraus, oder die
-    Tabellen bekommen eine eigene Migrationsgruppe (Vorschlag siehe Bericht).
-- [ ] **K2 – Modul-Gerüst & Eingang:** Schema, `📅 Termin` in der Modus-Auswahl (`pickable`),
+  - Offener Punkt (KI-Tabellen gehören den Finance-Migrationen) → in K2 gelöst, siehe dort.
+- [x] **K2 – Modul-Gerüst & Eingang:** Schema, `📅 Termin` in der Modus-Auswahl (`pickable`),
   Inbox-Ablage, Ack (editiert die Auswahl-Karte), Verwerfen, Routing-Tests (Private-Modus an →
   Vault, nie Termin; `#termin` ist kein Tag).
+  - **KI-Tabellen:** eigene Migrationsgruppe `ai` (`stashbot/ai/schema.py`), läuft *nach* den
+    Modul-Migrationen und legt `ai_batch_jobs`/`ai_usage` nur mit `IF NOT EXISTS` an (Endform
+    aus finance v1 + v3 + v4). Mit Finance: nichts zu tun; ohne Finance (nur Calendar): Tabellen
+    entstehen hier. Nur aktiv, wenn ein Modul `uses_ai = True` hat (Finance, Calendar; nie Vault).
+    Grenze: Finance *später* auf einer Calendar-only-DB einschalten scheitert laut in finance v1
+    (praktisch irrelevant).
+  - Modul `calendar` v1: `module.py`, `schema.py`, `models.py`, `repo.py`, `intake.py`,
+    `cards.py`. Ein Eingang pro Item (Album = ein Eingang mit mehreren Dateien), Dateien 0600
+    unter `data/calendar/inbox`, `files`-JSON mit `kind` (Foto/Bild/PDF für den Kartentext).
+    Download-Fehler mitten im Album → geschriebene Dateien weg, Eingang `discarded`, Fehlermeldung.
+  - Ack: die Auswahl-Karte wird zu „📅 Termin-Eingang #n · 1 Foto · Für die Termin-Analyse
+    vorgemerkt · ⏳ 06:00“ mit `🗑️ Verwerfen` (`ci:d:<id>`, idempotent, löscht die Dateien).
+    **`⚡ Jetzt analysieren` (`ci:now`) kommt mit K3**, weil es vorher nichts zu analysieren gibt.
+  - Antwort auf eine Termin-Karte = neuer Eingang (Korrekturen per Antwort kommen mit K4).
+  - Schema-Ergänzungen gegenüber §4.2: `cal_events.source_text` (wörtlicher Ausschnitt für die
+    Karte, §4.3), `cal_inputs.created_at`; `message_ids`/`files` sind `NOT NULL DEFAULT '[]'`.
+  - Konfiguration `[calendar]` vollständig (§4.7) inkl. Validierung (≤ 5 Erinnerungen, je
+    0–40320); `calendar.client_secret` ist `SecretStr` und im Log-Filter.
+  - Gemeinsam genutzt: `core.mime.analyzable()` (Foto/Bild/PDF, vorher nur in Finance),
+    `core.paths.write_private_file()` (atomar, 0600).
+  - AGENTS.md: Regel 13 (Google nur nach Bestätigung, keine Termin-Inhalte im Log, kein
+    Vault-Import), Callback-Präfixe `ci:`/`cr:`.
 - [ ] **K3 – Analyse:** Prompt + Schema, Adapter, Markierungs-Filter, Jahr/relativ-Auflösung,
   `/analyze now` inkl. Termine, Kosten in `ai_usage`. Tests mit Fake-LLM (markiert/unmarkiert/
   gemischt, nur Datum, kaputtes JSON).

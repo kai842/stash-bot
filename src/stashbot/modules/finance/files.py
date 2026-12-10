@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from stashbot.core.mime import extension_for
-from stashbot.core.paths import ensure_dir
+from stashbot.core.paths import ensure_dir, write_private_file
 
 
 class UnsafePathError(ValueError):
@@ -47,17 +47,7 @@ class FinanceFiles:
         await asyncio.to_thread(self._write, self.inbox / name, bytes(data))
         return f"inbox/{name}"
 
-    @staticmethod
-    def _write(path: Path, data: bytes) -> None:
-        ensure_dir(path.parent)
-        part = path.with_name(path.name + ".part")
-        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, data)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        os.replace(part, path)
+    _write = staticmethod(write_private_file)
 
     async def save_archive(
         self, prefix: str, data: bytes | bytearray, mime: str | None, year: int, month: int

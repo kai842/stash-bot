@@ -77,6 +77,7 @@ stash-bot/
 │   │   ├── client.py           # LLMClient-Protokoll + GeminiClient (google-genai), Retry
 │   │   ├── runner.py           # BatchRunner + BatchAdapter: Submit/Poll/Reconcile/Ingest/Sync
 │   │   ├── preprocess.py       # EXIF-Rotation, Downscale, PDF-Prüfung
+│   │   ├── schema.py           # Migrationsgruppe „ai“: ai_batch_jobs, ai_usage (füllt Lücken)
 │   │   └── usage.py            # Token- und Kostenerfassung (ai_usage, pro Modul)
 │   ├── sources/
 │   │   └── telegram/
@@ -109,7 +110,12 @@ stash-bot/
 │   │   │   │   └── correction.py # Freitext-Korrektur → ReceiptPatch
 │   │   │   ├── files.py        # Inbox → Archiv YYYY/MM, Löschen, Waisen-Bereinigung
 │   │   │   └── ledger.py       # Buchen, Dateiaktion, Wartung
-│   │   └── (calendar/          # docs/plans/calendar.md – gleiches Interface)
+│   │   └── calendar/           # docs/plans/calendar.md (im Aufbau, K2: Eingang)
+│   │       ├── module.py       # CalendarModule: 📅 Termin in der Modus-Auswahl, Karte (ci:)
+│   │       ├── schema.py       # Migrationen (cal_inputs, cal_events, cal_review_rounds)
+│   │       ├── models.py  repo.py   # CalInput, Status-Übergänge, SQL
+│   │       ├── intake.py       # Dateien unter data/calendar/inbox (bis Abschluss)
+│   │       └── cards.py        # Texte und Keyboard der Eingangskarte
 │   └── web/
 │       ├── app.py              # FastAPI-Factory, Middleware (Security-Header, Origin), Login
 │       ├── security.py         # argon2-cffi, Server-Side-Sessions, CSRF, Rate-Limit, Header
@@ -130,7 +136,7 @@ stash-bot/
 
 ```
 data/
-├── stashbot.db            # Core + Finance
+├── stashbot.db            # Core + Finance + Calendar + KI-Tabellen
 ├── vault.key              # 0600 – Public Key + Passphrase-verschlüsselter Private Key
 ├── vault/
 │   ├── vault.db           # eigener Index, enthält nur Chiffrat und Wrapped Keys
@@ -138,6 +144,8 @@ data/
 ├── finance/
 │   ├── inbox/<receipt_id>-<rand>.<ext>
 │   └── archive/YYYY/MM/<tx_id>-<slug>.<ext>
+├── calendar/
+│   └── inbox/<input_id>-<rand>.<ext>   # nur bis „erledigt“/„verworfen“, kein Archiv
 └── tmp/                   # Temporäre Dateien, wird regelmäßig geleert
 ```
 
@@ -173,9 +181,10 @@ class IntakeItem:
     reply_to: BotMessageRef | None                       # Antwort auf eine eigene Bot-Nachricht
 
 class BaseModule:                                         # core/module.py, Defaults = No-op
-    name: ClassVar[str]                                  # "vault", "finance", später "calendar"
+    name: ClassVar[str]                                  # "vault", "finance", "calendar"
     pickable: ClassVar[bool]                             # in der Modus-Auswahl (nie vault)
     pick_label / pick_icon / pick_order: ClassVar        # „💶 Finanzen“, Reihenfolge
+    uses_ai: ClassVar[bool]                              # braucht die KI-Tabellen (nie vault)
     callback_prefixes: ClassVar[frozenset[str]]          # z. B. {"fi", "fr"}
     def migrations(self) -> Sequence[Migration]: ...     # für stashbot.db; eigene DBs in setup()
     async def setup(self, ctx: ModuleContext) -> None: ...
@@ -191,7 +200,10 @@ class BaseModule:                                         # core/module.py, Defa
 ```
 
 Ein neues Modul (z. B. `calendar`) besteht nur aus einer Klasse plus einem Eintrag in
-`[modules] enabled = ["vault", "finance"]`. Ein neuer Eingangskanal (IMAP) liefert `IntakeItem`s
+`[modules] enabled = ["vault", "finance", "calendar"]`. Die Migrationen laufen in der Reihenfolge
+Core → Module → `ai`. Die Gruppe `ai` legt `ai_batch_jobs`/`ai_usage` nur an, wenn sie fehlen
+(mit Finance gibt es sie schon aus finance v1/v3/v4), und nur, wenn ein aktives Modul
+`uses_ai = True` hat. Ein neuer Eingangskanal (IMAP) liefert `IntakeItem`s
 an denselben Router.
 
 ### 3.2 Routing-Reihenfolge (`IntakeRouter`)

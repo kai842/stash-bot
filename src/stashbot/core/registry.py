@@ -17,10 +17,15 @@ ModuleFactory = Callable[[], BaseModule]
 
 def available_modules() -> dict[str, ModuleFactory]:
     """Implemented modules. Imports are local so a disabled module is never loaded."""
+    from stashbot.modules.calendar.module import CalendarModule
     from stashbot.modules.finance.module import FinanceModule
     from stashbot.modules.vault.module import VaultModule
 
-    factories: dict[str, ModuleFactory] = {"vault": VaultModule, "finance": FinanceModule}
+    factories: dict[str, ModuleFactory] = {
+        "vault": VaultModule,
+        "finance": FinanceModule,
+        "calendar": CalendarModule,
+    }
     return factories
 
 
@@ -37,4 +42,11 @@ def build_modules(settings: Settings) -> list[BaseModule]:
 
 
 def core_db_migrations(modules: list[BaseModule]) -> list[Migration]:
-    return [*CORE_MIGRATIONS, *(m for module in modules for m in module.migrations())]
+    """Core first, then the modules, then the shared AI tables (they only fill gaps, see
+    ``stashbot.ai.schema``)."""
+    migrations = [*CORE_MIGRATIONS, *(m for module in modules for m in module.migrations())]
+    if any(module.uses_ai for module in modules):
+        from stashbot.ai.schema import AI_MIGRATIONS
+
+        migrations += AI_MIGRATIONS
+    return migrations

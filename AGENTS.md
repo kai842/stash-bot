@@ -26,12 +26,13 @@ PWA).
 | 10 | **Jeder Zustand liegt in SQLite.** Chat-Modi, wartende Eingaben, offene Modus-Auswahlen, geplante Löschungen und Batch-Jobs überstehen einen Neustart. Callbacks sind idempotent. |
 | 11 | **Vault nur über den Private-Modus.** Telegram-Eingänge erreichen den Vault ausschließlich, solange der Private-Modus aktiv ist; dann bekommt er alles. Es gibt keine Routing-Tags, und die Modus-Auswahl hat nie einen Vault-Button (`pickable = False`). E-Mails kommen nie in den Vault. |
 | 12 | **Vor der Modus-Auswahl passiert nichts.** Kein Download, keine Datei auf der Platte, keine KI. Die Auswahl-Karte zeigt nur Art und Anzahl, nie Caption oder Dateinamen. `intake_pending.item_json` enthält nur Verweise und wird nach der Entscheidung geleert. |
+| 13 | **Termine nur nach Bestätigung in Google.** Das Modul `calendar` schreibt erst in den Google Calendar, wenn der User den Termin im Telegram-Review bestätigt hat. Termin-Inhalte (Titel, Orte, Bilder) kommen nie ins Log, nur IDs. `calendar` importiert nichts aus `modules/vault`. |
 
 ## 3. Telegram-Limits
 
 - `callback_data` darf **höchstens 64 UTF-8-Bytes** lang sein. Format: `<präfix>:<op>:<id>[:<arg>]`
-  (`in:` Modus-Auswahl – im Core reserviert, `fi:` Eingangskarte, `fr:` Review). Der Codec prüft
-  die Länge.
+  (`in:` Modus-Auswahl – im Core reserviert, `fi:`/`fr:` Finance-Eingangskarte/-Review,
+  `ci:`/`cr:` Termin-Eingangskarte/-Review). Der Codec prüft die Länge.
 - Text höchstens 4096 Zeichen, Captions höchstens 1024 Zeichen.
 - Bot-API-Downloads höchstens 20 MB. `delete_message` funktioniert nur bis 48 h nach dem Senden.
 - `JobQueue.run_repeating` nie mit `first=0` aufrufen.

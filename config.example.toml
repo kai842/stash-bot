@@ -25,6 +25,11 @@ telegram.allowed_chat_ids = []
 # NUR Gemini: OpenAI-, Claude- oder andere Keys funktionieren hier nicht (siehe README §3).
 ai.api_key = ""
 
+# Optional, nur für das Modul "calendar" (Termine → Google Calendar): OAuth-Client vom Typ
+# „Desktop-App“ aus der Google Cloud Console (Einrichtung: docs/plans/calendar.md §4.6).
+calendar.client_id = ""
+calendar.client_secret = ""
+
 # Passwort-Hash für die Web-App; erzeugen mit: .venv/bin/stashbot hash-password
 web.password_hash = ""
 # Tailscale-Adresse der Web-App (nach `tailscale serve`), z. B. ["https://host.tail1234.ts.net"]
@@ -35,7 +40,8 @@ web.allowed_origins = []
 # ════════════════════════════════════════════════════════════════════════════════════════
 
 # ── Module ──────────────────────────────────────────────────────────────────────────────
-# Aktive Module. Weitere (z. B. "calendar") folgen später.
+# Aktive Module. "calendar" (Termine) ist noch im Aufbau – erst nach der Google-Einrichtung
+# aktivieren.
 modules.enabled = ["vault", "finance"]
 
 # ── Speicher ────────────────────────────────────────────────────────────────────────────
@@ -67,6 +73,16 @@ finance.review_time = "09:00:00"
 finance.maintenance_time = "03:30:00"
 # Danach landet ein Beleg als „Analyse fehlgeschlagen“ zum manuellen Ausfüllen im Review.
 finance.max_analysis_attempts = 3
+
+# ── Termine (Modul "calendar") ──────────────────────────────────────────────────────────
+# Zielkalender; "primary" = dein Hauptkalender.
+calendar.calendar_id = "primary"
+# Dauer, wenn nur eine Startzeit bekannt ist.
+calendar.default_duration_minutes = 60
+# Erinnerungen in Minuten vorher (höchstens 5, je 0–40320): 1 Woche, 1 Tag, 1 Stunde.
+calendar.reminders_minutes = [10080, 1440, 60]
+# Ganztägige Termine zählen ab 00:00 des Tages: 60 = 23:00 am Vorabend.
+calendar.all_day_reminders_minutes = [10080, 1440, 60]
 
 # ── KI (nur Google Gemini) ──────────────────────────────────────────────────────────────
 # Gemini-Modell mit Batch-API-Support (Stand 2026-12-09). Alternative, günstiger und ohne

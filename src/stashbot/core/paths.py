@@ -17,6 +17,19 @@ def ensure_dir(path: Path) -> Path:
     return path
 
 
+def write_private_file(path: Path, data: bytes) -> None:
+    """Write atomically (``.part`` + fsync + rename) with mode 0600."""
+    ensure_dir(path.parent)
+    part = path.with_name(path.name + ".part")
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(part, path)
+
+
 def ensure_data_dirs(storage: StorageSettings) -> None:
     for path in (
         storage.data_dir,
@@ -24,6 +37,7 @@ def ensure_data_dirs(storage: StorageSettings) -> None:
         storage.vault_blob_dir,
         storage.finance_dir / "inbox",
         storage.finance_dir / "archive",
+        storage.calendar_dir / "inbox",
         storage.tmp_dir,
     ):
         ensure_dir(path)

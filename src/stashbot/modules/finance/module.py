@@ -19,7 +19,7 @@ from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import Attachment, IntakeItem
 from stashbot.core.messenger import Keyboard
 from stashbot.core.migrations import Migration
-from stashbot.core.mime import base_mime
+from stashbot.core.mime import analyzable, base_mime
 from stashbot.core.module import (
     BaseModule,
     CallbackEvent,
@@ -47,9 +47,6 @@ from stashbot.modules.finance.schema import FINANCE_MIGRATIONS
 log = logging.getLogger(__name__)
 
 INPUT_TTL = timedelta(minutes=15)
-SUPPORTED_DOCUMENT_MIMES = frozenset(
-    {"application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
-)
 UNSUPPORTED = "Für Finanzen nehme ich Fotos, Bilder, PDFs und Text."
 ASK_CATEGORY = "Wie soll die neue Kategorie für Beleg #{rid} heißen?"
 ASK_AMOUNT = "Welcher Betrag gilt für Beleg #{rid}? (z. B. <code>14,50</code>)"
@@ -73,6 +70,7 @@ class FinanceModule(BaseModule):
     pick_label: ClassVar[str] = "Finanzen"
     pick_icon: ClassVar[str] = "💶"
     pick_order: ClassVar[int] = 10
+    uses_ai: ClassVar[bool] = True
     callback_prefixes: ClassVar[frozenset[str]] = frozenset({cards.PREFIX, review_cards.PREFIX})
 
     def __init__(self, client_factory: Callable[[], LLMClient] | None = None) -> None:
@@ -147,11 +145,7 @@ class FinanceModule(BaseModule):
 
     @staticmethod
     def supports(attachment: Attachment) -> bool:
-        if attachment.kind == "photo":
-            return True
-        return attachment.kind == "document" and base_mime(attachment.mime) in (
-            SUPPORTED_DOCUMENT_MIMES
-        )
+        return analyzable(attachment.kind, attachment.mime)
 
     async def claims(self, item: IntakeItem) -> bool:
         """``#2 Betrag 12,50`` refers to the current review round."""
