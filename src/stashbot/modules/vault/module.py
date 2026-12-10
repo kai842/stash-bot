@@ -30,6 +30,10 @@ MODE_NOT_ACTIVE = "Der Private-Modus ist nicht aktiv."
 class VaultModule(BaseModule):
     name: ClassVar[str] = "vault"
     tags: ClassVar[frozenset[str]] = frozenset({"private"})
+    pickable: ClassVar[bool] = True
+    pick_label: ClassVar[str] = "Vault"
+    pick_icon: ClassVar[str] = "🔒"
+    pick_order: ClassVar[int] = 30
 
     def __init__(self) -> None:
         super().__init__()

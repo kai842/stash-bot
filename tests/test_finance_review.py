@@ -30,6 +30,7 @@ from tests.fakes import (
     FakeLLMClient,
     FakeMessenger,
     SentMessage,
+    deliver,
     extraction,
     make_context,
     make_item,
@@ -54,12 +55,13 @@ class Env:
 
     async def photo(self, caption: str | None = None, message_id: int = 10) -> int:
         image = jpeg_bytes((120, 80))
-        await self.dispatcher.handle_item(
+        await deliver(
+            self.dispatcher,
             make_item(
                 caption,
                 message_id=message_id,
                 attachments=[FakeAttachment(image, size=len(image))],
-            )
+            ),
         )
         return int(await self.db.fetch_value("SELECT MAX(id) FROM receipts"))
 
@@ -119,7 +121,7 @@ class Env:
         return next(m.keyboard for m in self.messenger.sent if m.message_id == message_id)
 
     async def reply(self, text: str, ref: BotMessageRef, message_id: int = 90) -> None:
-        await self.dispatcher.handle_item(make_item(text, message_id=message_id, reply_to=ref))
+        await deliver(self.dispatcher, make_item(text, message_id=message_id, reply_to=ref))
 
 
 def callbacks(keyboard: Keyboard | None) -> list[str]:
@@ -324,7 +326,7 @@ async def test_missing_price_asks_then_books(env: Env) -> None:
     assert await env.press(f"fr:ok:{rid}", card) == "Erst den Betrag eintragen."
     prompt = env.messenger.sent[-1]
     assert prompt.force_reply and "fehlt der Preis" in prompt.text
-    await env.dispatcher.handle_item(make_item("7,50", message_id=91))
+    await deliver(env.dispatcher, make_item("7,50", message_id=91))
     receipt = await env.receipt(rid)
     assert receipt.status == "confirmed" and receipt.amount_cents == 750
     assert receipt.amount_set_by_user
@@ -337,7 +339,7 @@ async def test_amount_type_category_keep(env: Env) -> None:
     await env.command("review")
     card = await env.card_id(rid)
     await env.press(f"fr:a:{rid}", card)
-    await env.dispatcher.handle_item(make_item("3,20 €", message_id=91))
+    await deliver(env.dispatcher, make_item("3,20 €", message_id=91))
     assert (await env.receipt(rid)).amount_cents == 320
     assert "3,20 €" in env.text_of(card)
 
@@ -464,7 +466,7 @@ async def test_hash_reference_is_claimed(env: Env) -> None:
     await env.analysed()
     r2 = await env.analysed()
     await env.command("review")
-    await env.dispatcher.handle_item(make_item("#2 Betrag 3 €", message_id=95))
+    await deliver(env.dispatcher, make_item("#2 Betrag 3 €", message_id=95))
     assert (await env.receipt(r2)).amount_cents == 300
     assert await env.db.fetch_value("SELECT COUNT(*) FROM receipts") == 2
 
@@ -516,7 +518,7 @@ async def test_ai_correction_multiple_refs(env: Env) -> None:
         patches({"ref": 1, "category_name": "Freizeit"}, {"ref": 2, "category_name": "Freizeit"}),
         Usage(1, 1),
     )
-    await env.dispatcher.handle_item(make_item("#1 und #2 Kategorie Freizeit", message_id=96))
+    await deliver(env.dispatcher, make_item("#1 und #2 Kategorie Freizeit", message_id=96))
     freizeit = await env.finance.repo.category_by_name("Freizeit")
     assert freizeit is not None
     assert [(await env.receipt(r)).category_id for r in (r1, r2)] == [freizeit.id] * 2

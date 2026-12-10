@@ -36,7 +36,12 @@ from stashbot.core.registry import build_modules, core_db_migrations
 from stashbot.core.scheduler import JobRunner, JobRunStore
 from stashbot.sources.telegram.messenger import TelegramMessenger
 from stashbot.sources.telegram.singleton import start_refusal, under_systemd
-from stashbot.sources.telegram.source import AlbumCollector, message_to_item
+from stashbot.sources.telegram.source import (
+    DESCRIPTOR_TYPE,
+    AlbumCollector,
+    TelegramAttachment,
+    message_to_item,
+)
 
 log = logging.getLogger(__name__)
 
@@ -99,6 +104,9 @@ class BotRuntime:
             chat_state=ChatStateStore(self.db, self.clock),
             bot_messages=self.bot_messages,
             deletions=DeletionScheduler(self.db, self.clock),
+            restorers={
+                DESCRIPTOR_TYPE: lambda desc: TelegramAttachment.from_descriptor(desc, app.bot)
+            },
         )
         self.dispatcher = Dispatcher(modules, ctx)
         await self.dispatcher.setup()

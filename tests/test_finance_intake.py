@@ -15,7 +15,7 @@ from stashbot.core.messenger import CallbackData, Keyboard
 from stashbot.core.module import CallbackEvent, CommandEvent
 from stashbot.modules.finance.models import Receipt
 from stashbot.modules.finance.module import NOT_EDITABLE, UNSUPPORTED, FinanceModule
-from tests.fakes import FakeAttachment, FakeMessenger, make_context, make_item
+from tests.fakes import FakeAttachment, FakeMessenger, deliver, make_context, make_item
 
 
 @dataclass
@@ -72,7 +72,7 @@ PHOTO = FakeAttachment(b"\xff\xd8receipt-bytes", size=15)
 
 
 async def test_photo_creates_pending_receipt_and_card(env: Env, finance_db: Database) -> None:
-    await env.dispatcher.handle_item(make_item("dm Einkauf", message_id=10, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item("dm Einkauf", message_id=10, attachments=[PHOTO]))
     receipt = await env.receipt(1)
     assert (receipt.status, receipt.kind, receipt.type, receipt.caption_text) == (
         "pending",
@@ -108,19 +108,19 @@ async def test_photo_creates_pending_receipt_and_card(env: Env, finance_db: Data
 
 
 async def test_caption_amount_and_text_receipt(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item("Flohmarkt Lampe 5 €", attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item("Flohmarkt Lampe 5 €", attachments=[PHOTO]))
     receipt = await env.receipt(1)
     assert receipt.amount_cents == 500 and receipt.amount_set_by_user
     assert "5,00 €" in env.messenger.texts[-1]
 
-    await env.dispatcher.handle_item(make_item("Bäcker 4,20 €", message_id=11))
+    await deliver(env.dispatcher, make_item("Bäcker 4,20 €", message_id=11))
     text_receipt = await env.receipt(2)
     assert text_receipt.kind == "text" and text_receipt.amount_cents == 420
     assert await env.finance.repo.attachments_for_receipt(2) == []
 
 
 async def test_photo_without_price_is_fine(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item("Flohmarkt Vase", attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item("Flohmarkt Vase", attachments=[PHOTO]))
     receipt = await env.receipt(1)
     assert receipt.amount_cents is None and not receipt.amount_set_by_user
     assert "fehlt er, fragt das Review nach" in env.messenger.texts[-1]
@@ -132,36 +132,36 @@ async def test_album_gives_one_receipt_per_photo(env: Env) -> None:
         media_group_id="g",
         attachments=[FakeAttachment(b"a", size=1), FakeAttachment(b"b", size=1)],
     )
-    await env.dispatcher.handle_item(item)
+    await deliver(env.dispatcher, item)
     r1, r2 = await env.receipt(1), await env.receipt(2)
     assert r1.media_group_id == r2.media_group_id == "g"
-    assert len(env.messenger.sent) == 2
+    assert len(env.messenger.sent) == 3  # mode picker card + one card per photo
 
 
 async def test_unsupported_document(env: Env) -> None:
     doc = FakeAttachment(b"PK", kind="document", mime="application/zip", file_name="x.zip")
-    await env.dispatcher.handle_item(make_item(None, attachments=[doc]))
-    assert env.messenger.texts == [UNSUPPORTED]
+    await deliver(env.dispatcher, make_item(None, attachments=[doc]))
+    assert env.messenger.texts == ["📥 1 Dokument – wohin damit?", UNSUPPORTED]
     assert await env.finance.repo.receipt(1) is None
 
 
 async def test_pdf_document_supported(env: Env) -> None:
     pdf = FakeAttachment(b"%PDF", kind="document", mime="application/pdf", file_name="r.pdf")
-    await env.dispatcher.handle_item(make_item(None, attachments=[pdf]))
+    await deliver(env.dispatcher, make_item(None, attachments=[pdf]))
     (attachment,) = await env.finance.repo.attachments_for_receipt(1)
     assert attachment.file_path is not None and attachment.file_path.endswith(".pdf")
     assert attachment.original_name == "r.pdf"
 
 
 async def test_duplicate_warning(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item(None, attachments=[PHOTO]))
-    await env.dispatcher.handle_item(make_item(None, message_id=11, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, message_id=11, attachments=[PHOTO]))
     assert "Gleicher Beleg wurde schon erfasst (#1" in env.messenger.texts[-1]
     assert "Gleicher Beleg" not in env.messenger.texts[0]
 
 
 async def test_type_toggle_and_category_flow(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item(None, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, attachments=[PHOTO]))
     await env.press("fi:t:1")
     receipt = await env.receipt(1)
     assert receipt.type == "income" and receipt.type_set_by_user
@@ -186,7 +186,7 @@ async def test_type_toggle_and_category_flow(env: Env) -> None:
 
 
 async def test_category_pagination(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item(None, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, attachments=[PHOTO]))
     await env.press("fi:p:1:1")
     page_two = labels(env.last_keyboard())
     assert "2/2" in page_two and "◀️" in page_two
@@ -195,7 +195,7 @@ async def test_category_pagination(env: Env) -> None:
 
 
 async def test_later_and_keep(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item(None, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, attachments=[PHOTO]))
     await env.press("fi:l:1")
     receipt = await env.receipt(1)
     assert receipt.category_later and receipt.category_id is None
@@ -212,13 +212,13 @@ async def test_later_and_keep(env: Env) -> None:
 
 
 async def test_new_category_via_reply(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item(None, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, attachments=[PHOTO]))
     await env.press("fi:n:1", message_id=2000)
     prompt = env.messenger.sent[-1]
     assert prompt.force_reply and "Beleg #1" in prompt.text
 
-    await env.dispatcher.handle_item(make_item("", message_id=50))  # empty name → asks again
-    await env.dispatcher.handle_item(make_item("Urlaub", message_id=51))
+    await deliver(env.dispatcher, make_item("", message_id=50))  # empty name → asks again
+    await deliver(env.dispatcher, make_item("Urlaub", message_id=51))
     receipt = await env.receipt(1)
     category = await env.finance.repo.category_by_name("Urlaub")
     assert category is not None and receipt.category_id == category.id
@@ -231,12 +231,12 @@ async def test_new_category_via_reply(env: Env) -> None:
 
 
 async def test_amount_input(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item(None, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, attachments=[PHOTO]))
     await env.press("fi:a:1")
-    await env.dispatcher.handle_item(make_item("vierzehn", message_id=50))
+    await deliver(env.dispatcher, make_item("vierzehn", message_id=50))
     assert "verstehe ich nicht" in env.messenger.texts[-1]
     assert (await env.receipt(1)).amount_cents is None
-    await env.dispatcher.handle_item(make_item("14,50", message_id=51))
+    await deliver(env.dispatcher, make_item("14,50", message_id=51))
     receipt = await env.receipt(1)
     assert receipt.amount_cents == 1450 and receipt.amount_set_by_user
     assert receipt.currency == "EUR"
@@ -244,17 +244,17 @@ async def test_amount_input(env: Env) -> None:
 
 
 async def test_photo_while_waiting_for_amount_is_new_receipt(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item(None, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, attachments=[PHOTO]))
     await env.press("fi:a:1")
-    await env.dispatcher.handle_item(
-        make_item(None, message_id=60, attachments=[FakeAttachment(b"x", size=1)])
+    await deliver(
+        env.dispatcher, make_item(None, message_id=60, attachments=[FakeAttachment(b"x", size=1)])
     )
     assert (await env.receipt(2)).status == "pending"
     assert await env.dispatcher.ctx.chat_state.get(1, "await_input") is not None
 
 
 async def test_discard(env: Env) -> None:
-    await env.dispatcher.handle_item(make_item(None, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, attachments=[PHOTO]))
     (attachment,) = await env.finance.repo.attachments_for_receipt(1)
     path = env.data_dir / "finance" / (attachment.file_path or "")
     await env.press("fi:d:1")
@@ -281,7 +281,7 @@ async def test_unknown_receipt_and_op(env: Env) -> None:
     assert env.messenger.callback_answers[-1][1] == "Beleg nicht gefunden."
     await env.press("fi:t")
     assert env.messenger.callback_answers[-1][1] == "Ungültige Aktion."
-    await env.dispatcher.handle_item(make_item(None, attachments=[PHOTO]))
+    await deliver(env.dispatcher, make_item(None, attachments=[PHOTO]))
     await env.press("fi:zz:1")
     assert env.messenger.callback_answers[-1][1] == "Unbekannte Aktion."
 
@@ -314,7 +314,7 @@ async def test_real_vault_and_finance_together(
     try:
         secret = FakeAttachment(b"SECRET-PHOTO", size=12)
         await dispatcher.handle_item(make_item("#private", message_id=10, attachments=[secret]))
-        await dispatcher.handle_item(make_item("Rewe", message_id=11, attachments=[PHOTO]))
+        await deliver(dispatcher, make_item("Rewe", message_id=11, attachments=[PHOTO]))
         assert await finance.repo.receipt(2) is None
         receipt = await finance.repo.receipt(1)
         assert receipt is not None and receipt.caption_text == "Rewe"

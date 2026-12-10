@@ -14,7 +14,14 @@ from stashbot.core.dispatch import Dispatcher
 from stashbot.core.migrations import apply_migrations
 from stashbot.core.module import CommandEvent
 from stashbot.modules.finance.module import FinanceModule
-from tests.fakes import FakeAttachment, FakeLLMClient, FakeMessenger, make_context, make_item
+from tests.fakes import (
+    FakeAttachment,
+    FakeLLMClient,
+    FakeMessenger,
+    deliver,
+    make_context,
+    make_item,
+)
 from tests.vault_helpers import jpeg_bytes
 
 
@@ -37,8 +44,9 @@ class Env:
 
     async def photo(self, caption: str | None = None) -> None:
         image = jpeg_bytes((300, 200))
-        await self.dispatcher.handle_item(
-            make_item(caption, message_id=10, attachments=[FakeAttachment(image, size=len(image))])
+        await deliver(
+            self.dispatcher,
+            make_item(caption, message_id=10, attachments=[FakeAttachment(image, size=len(image))]),
         )
 
 
@@ -84,12 +92,12 @@ async def test_batch_round_trip(env: Env) -> None:
     card_edits = len(env.messenger.edits)
     assert card_edits >= 1 and "Wird gerade analysiert" in env.messenger.edits[-1][2]
     await env.job("finance.poll")  # still pending: nothing to report
-    assert len(env.messenger.sent) == 2
+    assert len(env.messenger.sent) == 3  # picker card, intake card, /analyze reply
     (name,) = env.llm.batches
     env.llm.finish(name)
     await env.job("finance.poll")
     # 09:00 Berlin already passed → the review starts right after the ingestion
-    texts = [m.text for m in env.messenger.sent[2:]]
+    texts = [m.text for m in env.messenger.sent[3:]]
     assert texts[0].startswith("📋 <b>Review</b> · 1 Eintrag")
     assert "14,50 €" in texts[1] and "#1" in texts[1]
     card = env.messenger.edits[-1][2]

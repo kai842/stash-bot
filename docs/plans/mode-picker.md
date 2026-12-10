@@ -105,8 +105,20 @@ Auswahl-Karte.“
 
 ## 4. Meilensteine
 
-- [ ] **MP1 – Router & Persistenz:** `ask`-Entscheidung, `intake_pending`, Deskriptoren,
+- [x] **MP1 – Router & Persistenz:** `ask`-Entscheidung, `intake_pending`, Deskriptoren,
   Wiederherstellung nach Neustart.
+  - Umsetzung: `core/picker.py` (`PendingIntakeStore`, Kartentext nur Art/Anzahl),
+    `Dispatcher.choose()`/`discard_pending()` (Callbacks folgen in MP2). Deskriptoren über
+    `Attachment.descriptor()` mit Feld `type`; die Quelle registriert einen Restorer in
+    `ModuleContext.restorers` (`"telegram"` → `TelegramAttachment.from_descriptor`).
+  - `item_json` ist **nullable** (nach der Entscheidung `NULL`), ein CHECK erzwingt
+    `status = 'open' OR item_json IS NULL`. Die Wiederherstellung läuft vor dem Status-Wechsel;
+    schlägt sie fehl, bleibt der Eingang offen.
+  - Klartext wirklich weg: `PRAGMA secure_delete=ON` für alle DB-Verbindungen (überschreibt
+    freigegebene Bytes) und nach jeder Auswahl `wal_checkpoint(TRUNCATE)` (best effort). Test
+    sucht Caption und Inhalt byteweise in DB, WAL und `data/`.
+  - Nebenbei: Logger `aiosqlite` auf WARNING (loggte bei DEBUG SQL-Parameter, also Inhalte).
+  - Zwischenstand: Auswahl-Karte ohne Buttons – **erst mit MP2 deployen.**
 - [ ] **MP2 – Auswahl-Karte & Callbacks:** Karte, `in:`-Callbacks, Idempotenz, Verwerfen,
   Karte wiederverwenden (Finance editiert, Vault löscht).
 - [ ] **MP3 – Hinweise & Doku:** offene Auswahlen im 09:00-Review, 40-h-Hinweis, README/PLAN/AGENTS.

@@ -11,6 +11,7 @@ from stashbot.clock import Clock
 from stashbot.config import Settings
 from stashbot.core.chat_state import ChatState, ChatStateStore
 from stashbot.core.db import Database
+from stashbot.core.dispatch import Dispatcher
 from stashbot.core.intake import AttachmentKind, IntakeItem
 from stashbot.core.messages import BotMessageStore, DeletionScheduler
 from stashbot.core.messenger import DeleteOutcome, Keyboard
@@ -104,11 +105,40 @@ class FakeAttachment:
     file_name: str | None = None
     size: int | None = None
     fetch_error: Exception | None = None
+    # One entry per fetch() call (the mode picker must not download anything).
+    fetches: list[int] = field(default_factory=list, compare=False, repr=False)
 
     async def fetch(self) -> bytearray:
+        self.fetches.append(1)
         if self.fetch_error is not None:
             raise self.fetch_error
         return bytearray(self.content)
+
+    def descriptor(self) -> dict[str, Any]:
+        return {
+            "type": "fake",
+            "content": self.content.hex(),
+            "kind": self.kind,
+            "mime": self.mime,
+            "file_name": self.file_name,
+            "size": self.size,
+            "fetch_error": None if self.fetch_error is None else str(self.fetch_error),
+        }
+
+    @classmethod
+    def from_descriptor(cls, desc: dict[str, Any]) -> FakeAttachment:
+        error = desc.get("fetch_error")
+        return cls(
+            content=bytes.fromhex(desc["content"]),
+            kind=desc["kind"],
+            mime=desc["mime"],
+            file_name=desc["file_name"],
+            size=desc["size"],
+            fetch_error=RuntimeError(error) if error else None,
+        )
+
+
+FAKE_RESTORERS = {"fake": FakeAttachment.from_descriptor}
 
 
 def make_item(
@@ -141,7 +171,8 @@ class RecordingModule(BaseModule):
         name: str = "rec",
         *,
         tags: frozenset[str] = frozenset(),
-        fallback: bool = False,
+        pickable: bool = False,
+        pick_order: int = 100,
         prefixes: frozenset[str] = frozenset(),
         commands: Sequence[str] = (),
         claim_text: str | None = None,
@@ -150,7 +181,9 @@ class RecordingModule(BaseModule):
         super().__init__()
         self.name = name  # type: ignore[misc]
         self.tags = tags  # type: ignore[misc]
-        self.is_fallback = fallback  # type: ignore[misc]
+        self.pickable = pickable  # type: ignore[misc]
+        self.pick_label = name  # type: ignore[misc]
+        self.pick_order = pick_order  # type: ignore[misc]
         self.callback_prefixes = prefixes  # type: ignore[misc]
         self._command_names = list(commands)
         self._claim_text = claim_text
@@ -202,8 +235,18 @@ def make_context(db: Database, clock: Clock, settings: Settings | None = None) -
         chat_state=ChatStateStore(db, clock),
         bot_messages=BotMessageStore(db, clock),
         deletions=DeletionScheduler(db, clock),
+        restorers=FAKE_RESTORERS,
     )
     return Harness(ctx, messenger)
+
+
+async def deliver(dispatcher: Dispatcher, item: IntakeItem, module: str = "finance") -> None:
+    """Send an item like the user would; if the bot asks "wohin damit?", pick ``module``."""
+    before = {p.id for p in await dispatcher.pending.open_items()}
+    await dispatcher.handle_item(item)
+    for pending in await dispatcher.pending.open_items():
+        if pending.id not in before:
+            assert await dispatcher.choose(pending.chat_id, pending.id, module)
 
 
 # --- LLM -----------------------------------------------------------------------------------------

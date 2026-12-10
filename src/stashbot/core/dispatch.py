@@ -21,6 +21,7 @@ from stashbot.core.module import (
     JobSpec,
     ModuleContext,
 )
+from stashbot.core.picker import PendingIntakeStore, card_text
 from stashbot.core.router import IntakeRouter
 
 log = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ class Dispatcher:
         self.modules = list(modules)
         self.ctx = ctx
         self.router = IntakeRouter(self.modules, ctx.chat_state)
+        self.pending = PendingIntakeStore(ctx.db, ctx.clock, ctx.restorers)
         self._by_name = {m.name: m for m in self.modules}
         self._commands: dict[str, CommandSpec] = {}
         self._prefixes: dict[str, BaseModule] = {}
@@ -94,6 +96,9 @@ class Dispatcher:
         if decision is None:
             await self.ctx.messenger.send_text(item.chat_id, NO_MODULE_TEXT)
             return
+        if decision.module is None:
+            await self._ask(decision.item)
+            return
         module = self._by_name[decision.module]
         log.info("Eingang %s → %s (%s)", item.message_ids, module.name, decision.reason)
         try:
@@ -105,6 +110,47 @@ class Dispatcher:
             # Deliberately no re-routing to another module (vault is fail-closed).
             log.exception("Modul %s: Verarbeitung fehlgeschlagen", module.name)
             await self._safe_send(item.chat_id, ERROR_TEXT)
+
+    # --- mode picker ---------------------------------------------------------------------------
+
+    async def _ask(self, item: IntakeItem) -> None:
+        """No explicit signal: store references only and ask the user where it belongs."""
+        pending_id = await self.pending.create(item)
+        log.info("Eingang %s → Auswahl %d", item.message_ids, pending_id)
+        card_id = await self.ctx.messenger.send_text(
+            item.chat_id,
+            card_text(item),
+            reply_to=item.message_ids[0] if item.message_ids else None,
+        )
+        await self.pending.set_card(pending_id, card_id)
+
+    async def choose(self, chat_id: int, pending_id: int, module_name: str) -> bool:
+        """Hand a pending item to the chosen module; ``False`` if already decided (idempotent)."""
+        module = self._by_name.get(module_name)
+        if module is None or not module.pickable:
+            return False
+        pending = await self.pending.get(pending_id)
+        if pending is None or pending.chat_id != chat_id:
+            return False
+        item = await self.pending.choose(pending_id, module.name)
+        if item is None:
+            return False
+        # The caption was just cleared; do not leave old page versions in the WAL file.
+        await self.pending.checkpoint()
+        log.info("Auswahl %d → %s", pending_id, module.name)
+        try:
+            await module.handle_intake(item)
+        except Exception:
+            # The choice is final; an error never falls through to another module.
+            log.exception("Modul %s: Verarbeitung fehlgeschlagen", module.name)
+            await self._safe_send(chat_id, ERROR_TEXT)
+        return True
+
+    async def discard_pending(self, chat_id: int, pending_id: int) -> bool:
+        pending = await self.pending.get(pending_id)
+        if pending is None or pending.chat_id != chat_id:
+            return False
+        return await self.pending.discard(pending_id) is not None
 
     async def handle_command(self, event: CommandEvent) -> None:
         spec = self._commands.get(event.command.lower())

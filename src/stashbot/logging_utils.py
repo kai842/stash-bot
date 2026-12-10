@@ -69,6 +69,14 @@ def setup_logging(level: str, secrets: Iterable[str]) -> None:
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)
-    # httpx logs every request URL at INFO – and Bot API URLs contain the token.
-    for noisy in ("httpx", "httpcore", "telegram.ext.Updater", "apscheduler"):
+    quiet_noisy_loggers()
+
+
+# httpx logs every request URL at INFO – and Bot API URLs contain the token. aiosqlite logs
+# every statement with its parameters at DEBUG – captions and other contents (AGENTS.md rule 9).
+NOISY_LOGGERS = ("httpx", "httpcore", "telegram.ext.Updater", "apscheduler", "aiosqlite")
+
+
+def quiet_noisy_loggers() -> None:
+    for noisy in NOISY_LOGGERS:
         logging.getLogger(noisy).setLevel(logging.WARNING)

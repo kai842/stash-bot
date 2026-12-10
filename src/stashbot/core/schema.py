@@ -68,4 +68,24 @@ CREATE TABLE auth_attempts (
 CREATE INDEX ix_auth_attempts ON auth_attempts(scope, client, at);
 """,
     ),
+    Migration(
+        module="core",
+        version=2,
+        description="mode picker: intake items waiting for the user's choice",
+        sql="""
+CREATE TABLE intake_pending (
+  id INTEGER PRIMARY KEY,
+  chat_id INTEGER NOT NULL,
+  message_ids TEXT NOT NULL,
+  card_message_id INTEGER,
+  item_json TEXT,
+  status TEXT NOT NULL CHECK (status IN ('open', 'chosen', 'discarded')),
+  chosen_module TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT,
+  CHECK (status = 'open' OR item_json IS NULL)
+);
+CREATE INDEX ix_intake_pending_open ON intake_pending(status, chat_id);
+""",
+    ),
 )

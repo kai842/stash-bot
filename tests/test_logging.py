@@ -52,3 +52,17 @@ def test_setup_logging_end_to_end(caplog: pytest.LogCaptureFixture) -> None:
     assert all(f.filter(record) for f in handler.filters)
     assert "TopSecretToken" not in handler.format(record)
     assert logging.getLogger("httpx").level == logging.WARNING
+
+
+def test_sql_parameters_never_logged() -> None:
+    """aiosqlite logs statements with parameters (captions!) at DEBUG – keep it quiet."""
+    from stashbot.logging_utils import setup_logging
+
+    root = logging.getLogger()
+    saved = root.handlers[:], root.level
+    try:
+        setup_logging("DEBUG", [])
+        assert not logging.getLogger("aiosqlite").isEnabledFor(logging.DEBUG)
+    finally:
+        root.handlers[:], level = saved
+        root.setLevel(level)

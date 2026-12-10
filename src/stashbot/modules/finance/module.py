@@ -72,7 +72,10 @@ REVIEW_JOB = "finance.review"
 
 class FinanceModule(BaseModule):
     name: ClassVar[str] = "finance"
-    is_fallback: ClassVar[bool] = True
+    pickable: ClassVar[bool] = True
+    pick_label: ClassVar[str] = "Finanzen"
+    pick_icon: ClassVar[str] = "💶"
+    pick_order: ClassVar[int] = 10
     callback_prefixes: ClassVar[frozenset[str]] = frozenset({cards.PREFIX, review_cards.PREFIX})
 
     def __init__(self, client_factory: Callable[[], LLMClient] | None = None) -> None:

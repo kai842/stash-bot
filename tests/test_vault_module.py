@@ -24,7 +24,14 @@ from stashbot.modules.vault.service import (
     ERR_NOT_INITIALIZED,
     MANUAL_DELETE,
 )
-from tests.fakes import FakeAttachment, FakeMessenger, RecordingModule, make_context, make_item
+from tests.fakes import (
+    FakeAttachment,
+    FakeMessenger,
+    RecordingModule,
+    deliver,
+    make_context,
+    make_item,
+)
 from tests.vault_helpers import FAST_KDF, PASSPHRASE, jpeg_bytes
 
 MARKER = b"UNIQUE-PLAINTEXT-MARKER-4711"
@@ -58,7 +65,7 @@ async def _env(
         init_vault(settings.storage.vault_key_path, PASSPHRASE, kdf=FAST_KDF)
     harness = make_context(core_db, clock, settings)
     vault = VaultModule()
-    finance = RecordingModule("finance", fallback=True)
+    finance = RecordingModule("finance", pickable=True)
     dispatcher = Dispatcher([vault, finance], harness.ctx)
     await dispatcher.setup()
     return VaultEnv(dispatcher, vault, finance, harness.messenger, settings, data_dir)
@@ -220,7 +227,7 @@ async def test_private_mode_flow(env: VaultEnv, clock: FrozenClock) -> None:
     assert MODE_OFF in env.messenger.texts
     await env.sweep(clock, seconds=1)
     assert (1, notice_id) in env.messenger.deleted
-    await env.dispatcher.handle_item(make_item("Rewe 3,20", message_id=9))
+    await deliver(env.dispatcher, make_item("Rewe 3,20", message_id=9))
     assert [i.text for i in env.finance.intakes] == ["Rewe 3,20"]
 
 
@@ -231,7 +238,7 @@ async def test_private_mode_timeout(env: VaultEnv, clock: FrozenClock) -> None:
         if job.name == "core.expire_states":
             await job.run()
     assert MODE_TIMEOUT in env.messenger.texts
-    await env.dispatcher.handle_item(make_item(None, attachments=[FakeAttachment()]))
+    await deliver(env.dispatcher, make_item(None, attachments=[FakeAttachment()]))
     assert len(env.finance.intakes) == 1
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from typing import ClassVar
 
@@ -16,7 +16,7 @@ from stashbot.clock import Clock
 from stashbot.config import Settings
 from stashbot.core.chat_state import ChatState, ChatStateStore
 from stashbot.core.db import Database
-from stashbot.core.intake import IntakeItem
+from stashbot.core.intake import AttachmentRestorers, IntakeItem
 from stashbot.core.messages import BotMessageStore, DeletionScheduler
 from stashbot.core.messenger import CallbackData, Messenger
 from stashbot.core.migrations import Migration
@@ -31,6 +31,8 @@ class ModuleContext:
     chat_state: ChatStateStore
     bot_messages: BotMessageStore
     deletions: DeletionScheduler
+    # How a source turns stored attachment descriptors back into attachments (mode picker).
+    restorers: AttachmentRestorers = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -89,8 +91,11 @@ class BaseModule:
     name: ClassVar[str]
     # Routing tags such as {"private"}; matched as `tag`, `#tag` or `/tag` (PLAN.md §3.2).
     tags: ClassVar[frozenset[str]] = frozenset()
-    # The module that gets everything nobody else claims (finance in v1).
-    is_fallback: ClassVar[bool] = False
+    # Offered in the mode picker ("wohin damit?") for items without an explicit signal.
+    pickable: ClassVar[bool] = False
+    pick_label: ClassVar[str] = ""
+    pick_icon: ClassVar[str] = ""
+    pick_order: ClassVar[int] = 100  # Finanzen 10, Termin 20, Vault 30
     callback_prefixes: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self) -> None:

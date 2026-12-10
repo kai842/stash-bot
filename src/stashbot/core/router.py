@@ -7,7 +7,7 @@ Order (first match wins):
 3. pending text input requested by a module (text-only items)
 4. reply to a bot message → the module that sent it
 5. a module claims the item (pattern rule)
-6. fallback module
+6. ask the user (mode picker) – there is no automatic fallback module
 
 Tags and the private mode come first on purpose: an explicit privacy intent must never be
 swallowed by a pending input or a reply and end up in finance.
@@ -24,7 +24,7 @@ from stashbot.core.chat_state import ChatState, ChatStateStore
 from stashbot.core.intake import IntakeItem
 from stashbot.core.module import BaseModule
 
-RouteReason = Literal["tag", "mode", "await_input", "reply", "claim", "fallback"]
+RouteReason = Literal["tag", "mode", "await_input", "reply", "claim", "ask"]
 
 _TOKEN_STRIP = ":,;.!"
 _BOT_SUFFIX = re.compile(r"@\w+$")
@@ -32,7 +32,7 @@ _BOT_SUFFIX = re.compile(r"@\w+$")
 
 @dataclass(frozen=True)
 class RouteDecision:
-    module: str
+    module: str | None  # None only for reason "ask"
     reason: RouteReason
     item: IntakeItem
     state: ChatState | None = None
@@ -83,10 +83,9 @@ class IntakeRouter:
                         f"Tag {tag!r} doppelt: {self._tag_owner[tag]} und {module.name}"
                     )
                 self._tag_owner[tag] = module.name
-        fallbacks = [m.name for m in self._modules if m.is_fallback]
-        if len(fallbacks) > 1:
-            raise RoutingConfigError(f"mehr als ein Fallback-Modul: {fallbacks}")
-        self._fallback = fallbacks[0] if fallbacks else None
+        self._pickable = sorted(
+            (m for m in self._modules if m.pickable), key=lambda m: (m.pick_order, m.name)
+        )
         self._all_tags = frozenset(self._tag_owner)
 
     async def route(self, item: IntakeItem) -> RouteDecision | None:
@@ -111,6 +110,11 @@ class IntakeRouter:
             if await module.claims(item):
                 return RouteDecision(module.name, "claim", item)
 
-        if self._fallback is not None:
-            return RouteDecision(self._fallback, "fallback", item)
+        if self._pickable:
+            return RouteDecision(None, "ask", item)
         return None
+
+    @property
+    def pickable(self) -> list[BaseModule]:
+        """Modules offered in the mode picker, in display order."""
+        return list(self._pickable)

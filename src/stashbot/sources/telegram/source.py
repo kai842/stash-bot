@@ -6,15 +6,18 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from typing import Any, cast
 
 from telegram import Bot, Message
 
-from stashbot.core.intake import AttachmentKind, IntakeItem
+from stashbot.core.intake import AttachmentKind, IntakeItem, RestoreError
 from stashbot.core.messages import BotMessageStore
 
 log = logging.getLogger(__name__)
 
 ALBUM_DEBOUNCE_SECONDS = 1.5
+DESCRIPTOR_TYPE = "telegram"
+ATTACHMENT_KINDS = frozenset({"photo", "document", "video", "audio", "voice"})
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,33 @@ class TelegramAttachment:
         """Download straight into memory (PTB's download_as_bytearray, no temp file)."""
         file = await self.bot.get_file(self.file_id)
         return await file.download_as_bytearray()
+
+    def descriptor(self) -> dict[str, Any]:
+        """Only the Telegram reference; the bytes stay at Telegram until a module fetches them."""
+        return {
+            "type": DESCRIPTOR_TYPE,
+            "file_id": self.file_id,
+            "kind": self.kind,
+            "mime": self.mime,
+            "file_name": self.file_name,
+            "size": self.size,
+        }
+
+    @classmethod
+    def from_descriptor(cls, desc: dict[str, Any], bot: Bot) -> TelegramAttachment:
+        if desc.get("type") != DESCRIPTOR_TYPE or not desc.get("file_id"):
+            raise RestoreError("kein Telegram-Attachment-Deskriptor")
+        if desc.get("kind") not in ATTACHMENT_KINDS:
+            raise RestoreError(f"unbekannte Attachment-Art {desc.get('kind')!r}")
+        size = desc.get("size")
+        return cls(
+            file_id=str(desc["file_id"]),
+            kind=cast(AttachmentKind, desc["kind"]),
+            mime=desc.get("mime"),
+            file_name=desc.get("file_name"),
+            size=int(size) if size is not None else None,
+            bot=bot,
+        )
 
 
 def extract_attachment(message: Message, bot: Bot) -> TelegramAttachment | None:

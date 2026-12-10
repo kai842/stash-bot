@@ -45,7 +45,7 @@ def state(core_db: Database, clock: FrozenClock) -> ChatStateStore:
 
 def _modules() -> tuple[RecordingModule, RecordingModule]:
     vault = RecordingModule("vault", tags=frozenset({"private"}))
-    finance = RecordingModule("finance", fallback=True, claim_text="#2")
+    finance = RecordingModule("finance", pickable=True, claim_text="#2")
     return vault, finance
 
 
@@ -56,10 +56,19 @@ async def test_tag_routes_and_strips(state: ChatStateStore) -> None:
     assert (decision.module, decision.reason, decision.item.text) == ("vault", "tag", "Pass")
 
 
-async def test_fallback(state: ChatStateStore) -> None:
+async def test_untagged_item_asks(state: ChatStateStore) -> None:
     router = IntakeRouter(list(_modules()), state)
     decision = await router.route(make_item("Rewe 12,40"))
-    assert decision is not None and (decision.module, decision.reason) == ("finance", "fallback")
+    assert decision is not None and (decision.module, decision.reason) == (None, "ask")
+
+
+async def test_pickable_order(state: ChatStateStore) -> None:
+    vault = RecordingModule("vault", pickable=True, pick_order=30)
+    finance = RecordingModule("finance", pickable=True, pick_order=10)
+    calendar = RecordingModule("calendar", pickable=True, pick_order=20)
+    hidden = RecordingModule("other")
+    router = IntakeRouter([vault, hidden, finance, calendar], state)
+    assert [m.name for m in router.pickable] == ["finance", "calendar", "vault"]
 
 
 async def test_mode_beats_pending_input_and_reply(state: ChatStateStore) -> None:
@@ -85,7 +94,7 @@ async def test_pending_input_only_for_text(state: ChatStateStore) -> None:
     assert text_decision is not None and text_decision.reason == "await_input"
     assert text_decision.state is not None and text_decision.state.action == "amount"
     photo_decision = await router.route(make_item(None, attachments=[FakeAttachment()]))
-    assert photo_decision is not None and photo_decision.reason == "fallback"
+    assert photo_decision is not None and photo_decision.reason == "ask"
 
 
 async def test_expired_mode_ignored(state: ChatStateStore, clock: FrozenClock) -> None:
@@ -93,7 +102,7 @@ async def test_expired_mode_ignored(state: ChatStateStore, clock: FrozenClock) -
     await state.set(1, "mode", "vault", timedelta(minutes=10))
     clock.advance(minutes=11)
     decision = await router.route(make_item(None, attachments=[FakeAttachment()]))
-    assert decision is not None and decision.module == "finance"
+    assert decision is not None and decision.reason == "ask"
 
 
 async def test_reply_and_claim(state: ChatStateStore) -> None:
@@ -106,7 +115,7 @@ async def test_reply_and_claim(state: ChatStateStore) -> None:
     assert claim is not None and (claim.module, claim.reason) == ("finance", "claim")
 
 
-async def test_no_fallback_returns_none(state: ChatStateStore) -> None:
+async def test_nothing_pickable_returns_none(state: ChatStateStore) -> None:
     router = IntakeRouter([RecordingModule("vault", tags=TAGS)], state)
     assert await router.route(make_item("hallo")) is None
 
@@ -114,7 +123,3 @@ async def test_no_fallback_returns_none(state: ChatStateStore) -> None:
 def test_config_errors(state: ChatStateStore) -> None:
     with pytest.raises(RoutingConfigError):
         IntakeRouter([RecordingModule("a", tags=TAGS), RecordingModule("b", tags=TAGS)], state)
-    with pytest.raises(RoutingConfigError):
-        IntakeRouter(
-            [RecordingModule("a", fallback=True), RecordingModule("b", fallback=True)], state
-        )

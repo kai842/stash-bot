@@ -21,6 +21,9 @@ PRAGMAS = (
     "PRAGMA foreign_keys=ON",
     "PRAGMA busy_timeout=5000",
     "PRAGMA synchronous=NORMAL",
+    # Freed/overwritten content is zeroed in the file (e.g. a caption in intake_pending that
+    # is cleared once the user picks the vault).
+    "PRAGMA secure_delete=ON",
 )
 
 Params = Sequence[Any] | dict[str, Any]

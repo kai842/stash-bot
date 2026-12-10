@@ -14,7 +14,7 @@ from stashbot.core.dispatch import (
 )
 from stashbot.core.messenger import CallbackData
 from stashbot.core.module import CallbackEvent, CommandEvent
-from tests.fakes import FakeAttachment, RecordingModule, make_context, make_item
+from tests.fakes import FakeAttachment, RecordingModule, deliver, make_context, make_item
 
 NOW = datetime(2026, 12, 9, 8, 0, tzinfo=UTC)
 
@@ -34,16 +34,16 @@ async def _dispatcher(
 
 async def test_items_reach_modules(core_db: Database, clock: FrozenClock) -> None:
     vault = RecordingModule("vault", tags=frozenset({"private"}))
-    finance = RecordingModule("finance", fallback=True)
+    finance = RecordingModule("finance", pickable=True)
     dispatcher, _ = await _dispatcher(core_db, clock, vault, finance)
     await dispatcher.handle_item(make_item("#private", attachments=[FakeAttachment()]))
-    await dispatcher.handle_item(make_item("Rewe 3,20"))
+    await deliver(dispatcher, make_item("Rewe 3,20"))
     assert len(vault.intakes) == 1 and vault.intakes[0].text is None
     assert [i.text for i in finance.intakes] == ["Rewe 3,20"]
 
 
 async def test_pending_input_goes_to_handle_input(core_db: Database, clock: FrozenClock) -> None:
-    finance = RecordingModule("finance", fallback=True)
+    finance = RecordingModule("finance", pickable=True)
     dispatcher, _ = await _dispatcher(core_db, clock, finance)
     await dispatcher.ctx.chat_state.set(
         1, "await_input", "finance", timedelta(minutes=5), action="amount", ref_id=7
@@ -55,7 +55,7 @@ async def test_pending_input_goes_to_handle_input(core_db: Database, clock: Froz
 
 async def test_module_error_is_not_rerouted(core_db: Database, clock: FrozenClock) -> None:
     vault = RecordingModule("vault", tags=frozenset({"private"}), fail=True)
-    finance = RecordingModule("finance", fallback=True)
+    finance = RecordingModule("finance", pickable=True)
     dispatcher, harness = await _dispatcher(core_db, clock, vault, finance)
     await dispatcher.handle_item(make_item("#private", attachments=[FakeAttachment()]))
     assert finance.intakes == []  # fail-closed: never falls through to finance
@@ -91,7 +91,7 @@ async def test_cancel_clears_state_and_notifies(core_db: Database, clock: Frozen
 
 
 async def test_callbacks(core_db: Database, clock: FrozenClock) -> None:
-    finance = RecordingModule("finance", fallback=True, prefixes=frozenset({"fi"}))
+    finance = RecordingModule("finance", pickable=True, prefixes=frozenset({"fi"}))
     dispatcher, harness = await _dispatcher(core_db, clock, finance)
     await dispatcher.handle_callback(CallbackEvent(1, 5, "q1", CallbackData.decode("fi:c:42:7")))
     assert finance.callbacks[0].data.int_arg(0) == 42
