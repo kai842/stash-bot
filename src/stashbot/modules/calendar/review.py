@@ -574,7 +574,7 @@ class CalendarReview:
 
     async def correct(self, item: IntakeItem, events: Sequence[CalEvent]) -> None:
         messenger = self._ctx.messenger
-        reply_to = item.message_ids[0]
+        reply_to = item.reply_target
         usable = [e for e in events if e.status == "draft"]
         for cal_event in events:
             if cal_event.status != "draft":
@@ -655,7 +655,7 @@ class CalendarReview:
         self, item: IntakeItem, events: Sequence[CalEvent], text: str
     ) -> CorrectionResult | None:
         messenger = self._ctx.messenger
-        reply_to = item.message_ids[0]
+        reply_to = item.reply_target
         runner = self._m.runner
         try:
             client = runner.client()
@@ -733,7 +733,7 @@ class CalendarReview:
             log.info("Calendar: Korrektur an Termin %d (%d Felder)", cal_event.id, len(updates))
         return labels
 
-    async def _resend(self, event_id: int, chat_id: int, reply_to: int, note: str) -> None:
+    async def _resend(self, event_id: int, chat_id: int, reply_to: int | None, note: str) -> None:
         """After a correction the card moves to the bottom of the chat (old one is removed)."""
         for chat, message in await self._ctx.bot_messages.messages_for(
             self._m.name, CARD, event_id

@@ -12,6 +12,10 @@ from stashbot.clock import from_iso, to_iso
 
 AttachmentKind = Literal["photo", "document", "video", "audio", "voice"]
 SourceName = Literal["telegram", "email"]
+# ``IntakeItem.extra`` keys of e-mail items (display only, never routing)
+EXTRA_SUBJECT = "subject"
+EXTRA_FROM = "from"
+LABEL_SUBJECT = 80
 
 
 class Attachment(Protocol):
@@ -81,6 +85,22 @@ class IntakeItem:
     @property
     def total_size(self) -> int:
         return sum(a.size or 0 for a in self.attachments)
+
+    @property
+    def reply_target(self) -> int | None:
+        """The chat message to answer to; None for items without one (e-mail)."""
+        return self.message_ids[0] if self.message_ids else None
+
+    @property
+    def source_label(self) -> str | None:
+        """For cards of e-mail items: ``<subject> · <sender>`` (None for Telegram)."""
+        if self.source != "email":
+            return None
+        subject = " ".join(self.extra.get(EXTRA_SUBJECT, "").split()) or "(ohne Betreff)"
+        if len(subject) > LABEL_SUBJECT:
+            subject = subject[: LABEL_SUBJECT - 1] + "…"
+        sender = self.extra.get(EXTRA_FROM, "").strip()
+        return f"{subject} · {sender}" if sender else subject
 
 
 ITEM_JSON_VERSION = 1

@@ -180,8 +180,21 @@ email.notify_chat_id = 0       # 0 = erste allowed_chat_id
   - Alignment: `dkim=pass` zählt nur, wenn `header.d` (sonst die Domain aus `header.i`) gleich
     der Absender-Domain ist oder eine übergeordnete Domain davon. `dmarc=pass` zählt, wenn
     `header.from` passt oder fehlt.
-- [ ] **EM2 – Finance ohne Telegram-Nachricht:** `message_ids=()`-Pfade in finance absichern,
+- [x] **EM2 – Finance ohne Telegram-Nachricht:** `message_ids=()`-Pfade in finance absichern,
   Eingangskarte für Mails, Tests für Text- und Datei-Belege aus Mails.
+  - `IntakeItem.reply_target` (`int | None`) ersetzt alle Zugriffe auf `message_ids[0]` in
+    Finance **und Calendar** (E-M3 erlaubt Mails auch als Termin).
+    `IntakeItem.source_label` liefert „<Betreff> · <Absender>“ aus `extra` (`EXTRA_SUBJECT`,
+    `EXTRA_FROM`); der Betreff wird auf 80 Zeichen gekürzt.
+  - **Ergänzung Schema:** Neue Spalte `source_label` in `receipts` (finance v5) und
+    `cal_inputs` (calendar v2). Die Karte zeigt „📧 <Betreff> · <Absender>“ statt des Mail-Texts.
+    Ohne die Spalte ginge die Angabe beim Aktualisieren der Karte und nach einem Neustart
+    verloren. Der Absender steht nur in der DB und im Chat, nie im Log.
+  - Ein Betrag im Mail-Text wird **nicht** vorbelegt (bei Telegram-Captions schon): In langen
+    Mails stehen oft mehrere Beträge. Den richtigen liest Gemini aus Beleg und Kontext.
+  - Jeder Anhang wird ein eigener Beleg. Die erste Karte ersetzt die Auswahl-Karte, die weiteren
+    werden ohne Antwortbezug gesendet. Betreff und Mail-Text (erste 2 000 Zeichen) gehen als
+    Caption an jeden Beleg. Eine Mail ohne Anhang wird ein Text-Beleg aus Betreff und Text.
 - [ ] **EM3 – Poller & Zustand:** `email_messages`-Migration, IMAP-Client hinter einem Protokoll
   (`MailboxClient`) mit Fake im Test, Move/Fallback, Idempotenz nach Absturz. Routing:
   immer Modus-Auswahl (Termin-Button nur, wenn `calendar` aktiv), auch bei aktivem Private-Modus. Mail-Anhänge (`EmailAttachment`) müssen sich für `intake_pending` serialisieren

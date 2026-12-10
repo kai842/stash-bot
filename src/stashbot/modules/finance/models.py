@@ -94,6 +94,7 @@ class Receipt:
     review_round_id: int | None
     review_number: int | None
     transaction_id: int | None
+    source_label: str | None = None  # e-mail: "<subject> · <sender>"
 
     @property
     def is_open(self) -> bool:

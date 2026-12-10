@@ -46,6 +46,7 @@ class CalInput:
     analysis_attempts: int
     last_error: str | None
     ai_warning: str | None = None
+    source_label: str | None = None  # e-mail: "<subject> · <sender>"
 
     @property
     def is_text_only(self) -> bool:

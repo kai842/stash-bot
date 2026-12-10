@@ -258,4 +258,10 @@ ALTER TABLE ai_batch_jobs ADD COLUMN module TEXT NOT NULL DEFAULT 'finance';
 CREATE INDEX ix_ai_batch_jobs_module ON ai_batch_jobs(module, mode, state);
 """,
     ),
+    Migration(
+        "finance",
+        5,
+        "receipts from e-mail: subject and sender for the card",
+        "ALTER TABLE receipts ADD COLUMN source_label TEXT;",
+    ),
 )

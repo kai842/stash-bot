@@ -69,4 +69,10 @@ CREATE INDEX ix_cal_events_round ON cal_events(review_round_id, review_number);
 
 CALENDAR_MIGRATIONS: tuple[Migration, ...] = (
     Migration("calendar", 1, "calendar inputs, event drafts, review rounds", CALENDAR_V1),
+    Migration(
+        "calendar",
+        2,
+        "inputs from e-mail: subject and sender for the card",
+        "ALTER TABLE cal_inputs ADD COLUMN source_label TEXT;",
+    ),
 )

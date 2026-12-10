@@ -67,7 +67,9 @@ def _status_line(cal_input: CalInput, analysis_time: time, events: int | None) -
 
 def render_text(cal_input: CalInput, *, analysis_time: time, events: int | None = None) -> str:
     lines = [f"📅 <b>Termin-Eingang #{cal_input.id}</b> · {describe(cal_input)}"]
-    if cal_input.caption_text:
+    if cal_input.source_label:  # e-mail: subject and sender instead of the (long) mail text
+        lines.append(f"📧 {html.escape(cal_input.source_label)}")
+    elif cal_input.caption_text:
         caption = truncate(cal_input.caption_text, CAPTION_PREVIEW)
         lines.append(f"<i>„{html.escape(caption)}“</i>")
     if cal_input.status == "pending":

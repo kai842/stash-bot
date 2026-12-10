@@ -442,7 +442,7 @@ class ReviewFlow:
 
     async def correct(self, item: IntakeItem, receipts: Sequence[Receipt]) -> None:
         messenger = self._ctx.messenger
-        reply_to = item.message_ids[0]
+        reply_to = item.reply_target
         usable: list[Receipt] = []
         for receipt in receipts:
             if receipt.status in REVIEWABLE:
@@ -513,16 +513,16 @@ class ReviewFlow:
                 drafts, categories, text, [r.id for r in receipts]
             )
         except LLMUnavailableError:
-            await messenger.send_text(item.chat_id, NO_AI, reply_to=item.message_ids[0])
+            await messenger.send_text(item.chat_id, NO_AI, reply_to=item.reply_target)
             return None
         except AnalysisError:
             log.warning("Korrektur nicht verwertbar")
-            await messenger.send_text(item.chat_id, NOT_UNDERSTOOD, reply_to=item.message_ids[0])
+            await messenger.send_text(item.chat_id, NOT_UNDERSTOOD, reply_to=item.reply_target)
             return None
         if not any(not p.empty for p in result.patches):
             message = result.message or "Ich habe keine Änderung erkannt."
             await messenger.send_text(
-                item.chat_id, "🤔 " + html.escape(message), reply_to=item.message_ids[0]
+                item.chat_id, "🤔 " + html.escape(message), reply_to=item.reply_target
             )
             return None
         return result.patches
@@ -593,7 +593,7 @@ class ReviewFlow:
             log.info("Finance: Korrektur an Beleg %d (%d Felder)", receipt.id, len(updates))
         return labels
 
-    async def _resend(self, receipt_id: int, chat_id: int, reply_to: int, note: str) -> None:
+    async def _resend(self, receipt_id: int, chat_id: int, reply_to: int | None, note: str) -> None:
         """After a correction the card moves to the bottom of the chat (old one is removed)."""
         for chat, message in await self._ctx.bot_messages.messages_for(
             self._m.name, CARD, receipt_id

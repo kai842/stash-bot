@@ -209,6 +209,7 @@ class CalendarModule(BaseModule):
             message_ids=item.message_ids,
             received_at=to_iso(item.received_at),
             caption_text=item.text,
+            source_label=item.source_label,
         )
         stored: list[InputFile] = []
         try:
@@ -241,7 +242,7 @@ class CalendarModule(BaseModule):
             message_id = card_message_id
         else:
             message_id = await messenger.send_text(
-                item.chat_id, text, keyboard=keyboard, reply_to=item.message_ids[0]
+                item.chat_id, text, keyboard=keyboard, reply_to=item.reply_target
             )
         await self.ctx.bot_messages.record(
             item.chat_id, message_id, self.name, "intake_card", input_id
@@ -260,7 +261,7 @@ class CalendarModule(BaseModule):
                 await self.repo.append_caption(cal_input.id, item.text)
                 await self.refresh_intake_cards([cal_input.id])
                 await self.ctx.messenger.send_text(
-                    item.chat_id, NOTE_ADDED, reply_to=item.message_ids[0], silent=True
+                    item.chat_id, NOTE_ADDED, reply_to=item.reply_target, silent=True
                 )
                 return True
             drafts = await self.repo.events_for_input(cal_input.id, "draft")
@@ -268,7 +269,7 @@ class CalendarModule(BaseModule):
                 await self.review_flow.correct(item, drafts)
             else:
                 await self.ctx.messenger.send_text(
-                    item.chat_id, PICK_A_CARD, reply_to=item.message_ids[0]
+                    item.chat_id, PICK_A_CARD, reply_to=item.reply_target
                 )
             return True
         targets = await self.review_flow.correction_targets(item)
@@ -287,7 +288,7 @@ class CalendarModule(BaseModule):
         if card_message_id is not None:
             await self.ctx.messenger.edit_text(item.chat_id, card_message_id, text)
         else:
-            await self.ctx.messenger.send_text(item.chat_id, text, reply_to=item.message_ids[0])
+            await self.ctx.messenger.send_text(item.chat_id, text, reply_to=item.reply_target)
 
     async def _card(self, cal_input: CalInput) -> tuple[str, Keyboard | None]:
         analysis_time = self.ctx.settings.finance.analysis_time  # one batch run (E-K7)

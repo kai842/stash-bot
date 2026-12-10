@@ -88,7 +88,9 @@ async def test_upgrade_of_a_production_database(tmp_path: Path, clock: FrozenClo
         ran = await apply_migrations(db, core_db_migrations(modules), clock)
         assert [(m.module, m.version) for m in ran] == [
             ("finance", 4),
+            ("finance", 5),
             ("calendar", 1),
+            ("calendar", 2),
             ("ai", 1),
         ]
         job = await db.fetch_one("SELECT module FROM ai_batch_jobs")

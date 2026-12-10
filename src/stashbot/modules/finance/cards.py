@@ -60,7 +60,9 @@ def render_text(
     confirm_discard: bool = False,
 ) -> str:
     lines = [f"🧾 <b>Beleg #{receipt.id}</b> · {KIND_LABELS.get(receipt.kind, receipt.kind)}"]
-    if receipt.caption_text:
+    if receipt.source_label:  # e-mail: subject and sender instead of the (long) mail text
+        lines.append(f"📧 {html.escape(receipt.source_label)}")
+    elif receipt.caption_text:
         caption = truncate(receipt.caption_text, CAPTION_PREVIEW)
         lines.append(f"<i>„{html.escape(caption)}“</i>")
     lines.append(f"Typ: {TYPE_LABELS[receipt.type]}")

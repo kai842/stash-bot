@@ -58,6 +58,7 @@ def _input(row: aiosqlite.Row) -> CalInput:
         analysis_attempts=row["analysis_attempts"],
         last_error=row["last_error"],
         ai_warning=row["ai_warning"],
+        source_label=row["source_label"],
     )
 
 
@@ -108,18 +109,21 @@ class CalendarRepo:
         message_ids: Sequence[int],
         received_at: str,
         caption_text: str | None,
+        source_label: str | None = None,
     ) -> int:
         now = self._now()
         async with self.db.transaction() as conn:
             cursor = await conn.execute(
                 "INSERT INTO cal_inputs (status, source, chat_id, message_ids, received_at,"
-                " caption_text, created_at, updated_at) VALUES ('pending', ?, ?, ?, ?, ?, ?, ?)",
+                " caption_text, source_label, created_at, updated_at)"
+                " VALUES ('pending', ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     source,
                     chat_id,
                     json.dumps(list(message_ids)),
                     received_at,
                     caption_text,
+                    source_label,
                     now,
                     now,
                 ),

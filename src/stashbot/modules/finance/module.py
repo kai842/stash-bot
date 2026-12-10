@@ -160,11 +160,14 @@ class FinanceModule(BaseModule):
                 await self.ctx.messenger.edit_text(item.chat_id, card_message_id, UNSUPPORTED)
             else:
                 await self.ctx.messenger.send_text(
-                    item.chat_id, UNSUPPORTED, reply_to=item.message_ids[0]
+                    item.chat_id, UNSUPPORTED, reply_to=item.reply_target
                 )
             return
         single = len(item.attachments) <= 1
-        caption_amount = find_amount_in_text(item.text) if single else None
+        # An amount in a Telegram caption is the user's; a mail text is left to the AI.
+        caption_amount = (
+            find_amount_in_text(item.text) if single and item.source == "telegram" else None
+        )
         received = to_iso(item.received_at)
 
         if item.is_text_only:
@@ -173,21 +176,26 @@ class FinanceModule(BaseModule):
                 kind="text",
                 source=item.source,
                 chat_id=item.chat_id,
-                message_id=item.message_ids[0],
+                message_id=item.reply_target,
                 media_group_id=None,
                 received_at=received,
                 caption_text=text,
                 content_sha256=sha256_hex(text.strip().lower().encode()),
                 amount_cents=caption_amount,
                 currency="EUR" if caption_amount else None,
+                source_label=item.source_label,
             )
             await self._send_card(
-                receipt_id, item.chat_id, item.message_ids[0], card_message_id=card_message_id
+                receipt_id, item.chat_id, item.reply_target, card_message_id=card_message_id
             )
             return
 
         for index, attachment in enumerate(item.attachments):
-            message_id = item.message_ids[min(index, len(item.message_ids) - 1)]
+            message_id = (
+                item.message_ids[min(index, len(item.message_ids) - 1)]
+                if item.message_ids
+                else None
+            )
             data = await attachment.fetch()
             digest = sha256_hex(data)
             receipt_id = await self.repo.create_receipt(
@@ -201,6 +209,7 @@ class FinanceModule(BaseModule):
                 content_sha256=digest,
                 amount_cents=caption_amount,
                 currency="EUR" if caption_amount else None,
+                source_label=item.source_label,
             )
             mime = attachment.mime or "image/jpeg"
             path = await self.files.save_inbox(receipt_id, data, mime)
