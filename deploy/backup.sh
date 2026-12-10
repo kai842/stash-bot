@@ -6,6 +6,8 @@
 #   vault/vault.db     consistent SQLite snapshot of the vault index (ciphertext only)
 #   vault/blobs/       encrypted vault blobs (ciphertext only)
 #   finance/           inbox + archive of receipts – PLAINTEXT
+#   calendar/inbox/    appointment photos/PDFs until reviewed – PLAINTEXT
+#   calendar/google_token.json  Google refresh token (secret, like config.toml)
 #   vault.key          public key + passphrase-encrypted private key
 #   config.toml        contains secrets (bot token, Gemini key, web password hash)
 #
@@ -58,6 +60,9 @@ fi
 copy_tree vault/blobs
 copy_tree finance/inbox
 copy_tree finance/archive
+copy_tree calendar/inbox
+[[ -f $DATA_DIR/calendar/google_token.json ]] && mkdir -p "$work/calendar" \
+    && cp "$DATA_DIR/calendar/google_token.json" "$work/calendar/google_token.json"
 [[ -f $DATA_DIR/vault.key ]] && cp "$DATA_DIR/vault.key" "$work/vault.key"
 [[ -r $CONFIG_FILE ]] && cp "$CONFIG_FILE" "$work/config.toml"
 

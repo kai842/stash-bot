@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import FormData, UploadFile
 from starlette.responses import FileResponse, Response
 
-from stashbot.ai.usage import UsageRecorder, combine
+from stashbot.ai.usage import UsageRecorder, by_module, combine, usage_label
 from stashbot.core.money import AmountError, parse_amount
 from stashbot.modules.finance.files import UnsafePathError, sha256_hex, sniff_mime
 from stashbot.modules.finance.models import TYPE_LABELS
@@ -496,6 +496,11 @@ async def status(request: Request) -> HTMLResponse:
     usage = UsageRecorder(web.database, web.clock, web.settings.ai.prices)
     summary = await usage.summary(web.settings.storage.tz)
     pending_deletions = await web.database.fetch_value("SELECT COUNT(*) FROM scheduled_deletions")
+    calendar = None
+    if "calendar" in web.settings.modules.enabled:
+        from stashbot.modules.calendar.cli import status_text
+
+        calendar = {"counts": await data.calendar_counts(), "google": status_text(web.settings)}
     return render(
         request,
         "finance/status.html",
@@ -509,7 +514,9 @@ async def status(request: Request) -> HTMLResponse:
             "Monat": combine(summary.month),
             "Gesamt": combine(summary.total),
         },
-        by_purpose=sorted(summary.total.items()),
+        by_module=by_module(summary.total),
+        by_purpose=[(usage_label(k), t) for k, t in sorted(summary.total.items())],
+        calendar=calendar,
         model=web.settings.ai.model,
         price_known=(web.settings.ai.model or "") in web.settings.ai.prices,
         pending_deletions=pending_deletions,

@@ -475,3 +475,40 @@ def test_web_command_needs_password(
     config.write_text(f'[storage]\ndata_dir = "{tmp_path / "data"}"\n')
     assert main(["--config", str(config), "web"]) == 2
     assert "password_hash fehlt" in capsys.readouterr().err
+
+
+async def test_status_by_module_and_calendar(
+    core_db: Database, clock: FrozenClock, tmp_path: Path
+) -> None:
+    from stashbot.ai.schema import AI_MIGRATIONS
+    from stashbot.config import ModulesSettings
+    from stashbot.modules.calendar.schema import CALENDAR_MIGRATIONS
+
+    for migrations in (FINANCE_MIGRATIONS, CALENDAR_MIGRATIONS, AI_MIGRATIONS):
+        await apply_migrations(core_db, migrations, clock)
+    now = "2026-12-08T10:00:00Z"
+    for module, micros in (("finance", 1000), ("calendar", 2500)):
+        await core_db.execute(
+            "INSERT INTO ai_usage (at, module, purpose, model, input_tokens, output_tokens,"
+            " thinking_tokens, cost_usd_micros) VALUES (?, ?, 'extract_batch', 'm', 10, 1, 0, ?)",
+            (now, module, micros),
+        )
+    for status in ("draft", "confirmed", "synced", "synced"):
+        await core_db.execute(
+            "INSERT INTO cal_events (status, created_at, updated_at) VALUES (?, ?, ?)",
+            (status, now, now),
+        )
+    settings = make_settings(tmp_path)
+    settings.modules = ModulesSettings(enabled=["finance", "calendar"])
+    app = create_app(settings, db=core_db, clock=clock)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers={"origin": ORIGIN}
+    ) as client:
+        web = Web(client, core_db, clock, tmp_path / "data")
+        await web.login()
+        text = (await client.get("/status")).text
+    assert "Belege $0.0010" in text and "Termine $0.0025" in text
+    assert "Termine · Batch: 1 ×" in text
+    assert "Google Kalender: nicht eingerichtet" in text
+    assert "<td>Im Google Kalender</td><td>2</td>" in text
+    assert "<td>Übernommen, noch nicht in Google</td><td>1</td>" in text

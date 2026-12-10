@@ -13,7 +13,7 @@ from datetime import timedelta
 from typing import Any, ClassVar
 
 from stashbot.ai.client import GeminiClient, LLMClient, LLMUnavailableError
-from stashbot.ai.usage import UsageRecorder, combine
+from stashbot.ai.usage import UsageRecorder
 from stashbot.clock import to_iso
 from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import Attachment, IntakeItem
@@ -56,11 +56,6 @@ BAD_AMOUNT = (
     "Bitte z. B. <code>14,50</code> – /cancel bricht ab."
 )
 ANALYSIS_FAILED = "⚠️ Gemini-Batch konnte nicht angelegt werden – Details im Server-Log."
-PURPOSE_LABELS = {
-    "extract_batch": "Belege (Batch)",
-    "extract_sync": "Belege (sofort)",
-    "correction": "Korrekturen",
-}
 NOT_EDITABLE = "Dieser Beleg ist schon in Analyse oder erledigt – Änderungen im Review."
 REVIEW_JOB = "finance.review"
 
@@ -486,7 +481,6 @@ class FinanceModule(BaseModule):
     def commands(self) -> Sequence[CommandSpec]:
         return [
             CommandSpec("cat", "Kategorien anzeigen", self._cmd_categories),
-            CommandSpec("usage", "KI-Verbrauch und Kosten", self._cmd_usage),
         ]
 
     # --- analysis -------------------------------------------------------------------------------
@@ -639,33 +633,6 @@ class FinanceModule(BaseModule):
             text += f"\n⚠️ {len(result.failed)} Datei(en) nicht lesbar – kommen ins Review."
         await messenger.send_text(chat_id, text)
         return True
-
-    async def _cmd_usage(self, event: CommandEvent) -> None:
-        summary = await self.analysis_usage_summary()
-        await self.ctx.messenger.send_text(event.chat_id, summary)
-
-    async def analysis_usage_summary(self) -> str:
-        usage = UsageRecorder(self.ctx.db, self.ctx.clock, self.ctx.settings.ai.prices)
-        summary = await usage.summary(self.ctx.settings.storage.tz)
-        lines = ["<b>KI-Verbrauch</b> (Schätzung, USD)"]
-        for label, totals in (
-            ("Heute", summary.today),
-            ("Monat", summary.month),
-            ("Gesamt", summary.total),
-        ):
-            t = combine(totals)
-            lines.append(
-                f"{label}: {t.calls} Aufrufe · {t.input_tokens:,} in / "
-                f"{t.output_tokens + t.thinking_tokens:,} out · ${t.cost_usd:.4f}".replace(",", ".")
-            )
-        for purpose, t in sorted(summary.total.items()):
-            lines.append(
-                f"  {PURPOSE_LABELS.get(purpose, purpose)}: {t.calls} × · ${t.cost_usd:.4f}"
-            )
-        model = self.ctx.settings.ai.model or "–"
-        if model not in self.ctx.settings.ai.prices:
-            lines.append(f"⚠️ Kein Preis für {html.escape(model)} in [ai.prices] – Kosten = 0.")
-        return "\n".join(lines)
 
     async def _cmd_categories(self, event: CommandEvent) -> None:
         lines = ["<b>Kategorien</b> (📌 = Beleg wird behalten)"]

@@ -1010,9 +1010,34 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
   Restore, Grenzen des Vaults), Probe-Installation auf dem Server.
 
 **Nach v1:** Modus-Auswahl statt Finance-Fallback (`docs/plans/mode-picker.md`, umgesetzt
-2026-12-10), Modul `calendar` (Termine → Google Calendar, `docs/plans/calendar.md`),
-IMAP-Quelle (`docs/plans/email-intake.md`).
+2026-12-10), Modul `calendar` (Termine → Google Calendar, `docs/plans/calendar.md`, K1–K6
+umgesetzt 2026-12-10, Überblick in §13), IMAP-Quelle (`docs/plans/email-intake.md`).
 
 **Später (nur vorbereitet):**
 `notes` und `bookmarks`, wiederkehrende Buchungen (`recurring_rules` → `projected`), Konten und
 Umbuchungen, Bank-Import (CSV/CAMT), EZB-Kurse, Album als ein Beleg mit mehreren Seiten.
+
+---
+
+## 13. Modul `calendar` (nach v1)
+
+Details, Entscheidungen E-K1–E-K8 und Umsetzungsnotizen: `docs/plans/calendar.md`.
+
+- **Eingang:** Nur über die Modus-Auswahl („📅 Termin“). Dateien liegen bis zum Abschluss in
+  `data/calendar/inbox/` (Klartext, kein Archiv), dann werden sie gelöscht.
+- **KI:** Gemeinsamer `BatchRunner` in `stashbot/ai/` (Finance und Calendar je ein Adapter, ein
+  Batch-Job pro Modul und Lauf, Keys `r…`/`c…`). Die Tabellen `ai_batch_jobs` und `ai_usage`
+  gehören der Migrationsgruppe `ai` (läuft zuletzt, `IF NOT EXISTS`). Kosten stehen pro Modul in
+  `ai_usage.module`.
+- **Core-Befehle** für alle KI-Module: `/analyze [now]`, `/review`, `/usage` (Kosten nach Modul).
+- **Review:** Termine heißen `#T1 …` (Finance behält `#1 …`), Runde direkt nach den
+  Finance-Karten. Die KI schlägt nur vor; erst ✅ macht einen Termin `confirmed`.
+- **Google:** OAuth als der User (Desktop-Client, Loopback + PKCE, Scope
+  `calendar.events.owned`), REST über `httpx`. Refresh-Token in
+  `data/calendar/google_token.json` (0600, Secret, im Backup). Feste Event-ID vor dem ersten
+  Versuch → keine Duplikate; Retry-Job `calendar.sync` mit Backoff; ↩️ 24 h.
+- **Regeln:** AGENTS.md Regel 13 (nur nach Bestätigung in Google, keine Inhalte im Log, kein
+  Import aus `modules/vault`); Regel 2 gilt weiter: Vault importiert nichts aus `calendar`.
+- **Betrieb:** `stashbot calendar auth|test|status` (über `stashbot-admin`), `check-config` und
+  Statusseite zeigen die Google-Verbindung und die Termin-Warteschlange; das Backup enthält
+  `calendar/inbox/` und das Token.

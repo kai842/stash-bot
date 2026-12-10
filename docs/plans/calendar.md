@@ -368,8 +368,22 @@ Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbund
     für eigene IDs (base32hex, 5–1024 Zeichen) gelten weiter. 409 bei einer bekannten ID und
     die Grenze von 40320 min pro Erinnerung sind nicht ausdrücklich dokumentiert: Der Code
     behandelt 409 als Erfolg per GET, die Grenze kommt aus der Config-Validierung.
-- [ ] **K6 – Betrieb & Doku:** Backup um `calendar/`, README (Einrichtung Google, Nutzung,
+- [x] **K6 – Betrieb & Doku:** Backup um `calendar/`, README (Einrichtung Google, Nutzung,
   Beispiele, Grenzen), PLAN.md-Abschnitt, Statusseite/`/usage` nach Modul.
+  - Backup: `calendar/inbox/` (per `rsync --link-dest`) und `calendar/google_token.json`.
+  - **Planänderung `/usage`:** Der Befehl ist jetzt wie `/analyze` und `/review` ein
+    Core-Befehl (bisher Finance). Sonst gäbe es ihn ohne Finance nicht. Die Ausgabe zeigt die
+    Summen für heute, den Monat und gesamt, danach jedes Modul mit seinen Zwecken (Batch,
+    sofort, Korrekturen). Die Telegram-Befehlsliste ist jetzt help, cancel, analyze, review,
+    usage, private, done, cat.
+  - `UsageRecorder.summary` liefert die Summen je `(Modul, Zweck)`. Die Statusseite zeigt die
+    Kosten nach Modul, die Batch-Tabelle bekommt eine Modul-Spalte, und es gibt einen neuen
+    Block „Termine“: Warteschlange, Review, „Übernommen, noch nicht in Google“, „Im Kalender“
+    und den Google-Status. Der Block erscheint nur, wenn das Modul aktiv ist.
+  - README: Termine in der Einleitung, im Telegram-Ablauf, als eigener Abschnitt „Termine“
+    (Ablauf, Karte, Korrektur-Beispiele, Einrichtung Google Schritt für Schritt, Verhalten bei
+    Fehlern, Grenzen), in der Config-Tabelle, beim Wechsel von Secrets, im Backup, in der
+    Kommandozeile und in der Fehlersuche.
 - [ ] **K7 – Probe am Server:** Foto mit drei Terminen, einer umkreist → nur einer im Review →
   Titel ergänzen, Uhrzeit leer lassen → Ganztag in Google mit drei Erinnerungen.
 

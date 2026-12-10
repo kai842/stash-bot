@@ -24,7 +24,14 @@ from stashbot.ai.client import (
     with_retries,
 )
 from stashbot.ai.preprocess import PreprocessError, prepare
-from stashbot.ai.usage import UsageRecorder, combine, cost_micros
+from stashbot.ai.usage import (
+    UsageRecorder,
+    by_module,
+    combine,
+    cost_micros,
+    usage_label,
+    usage_report,
+)
 from stashbot.clock import FrozenClock
 from stashbot.config import ModelPrice
 from stashbot.core.db import Database
@@ -231,5 +238,15 @@ async def test_usage_summary(finance_db: Database, clock: FrozenClock) -> None:
     assert combine(summary.today).calls == 1
     assert combine(summary.month).calls == 2
     assert combine(summary.total).calls == 3
-    assert summary.total["extract_batch"].input_tokens == 3000
+    assert summary.total[("finance", "extract_batch")].input_tokens == 3000
     assert combine(summary.total).cost_usd_micros == 600 + 1200 + 1000
+    calendar = UsageRecorder(finance_db, clock, prices, module="calendar")
+    await calendar.record("correction", "m", Usage(1000, 0), batch=False)
+    summary = await recorder.summary(ZoneInfo("Europe/Berlin"))
+    modules = by_module(summary.total)
+    assert list(modules) == ["calendar", "finance"]
+    assert (modules["calendar"].calls, modules["finance"].calls) == (1, 3)
+    assert usage_label(("calendar", "correction")) == "Termine · Korrekturen"
+    text = usage_report(summary, model="m", priced=True)
+    assert "<b>Termine</b>: $0.0010" in text and "  Korrekturen: 1 ×" in text
+    assert "<b>Belege</b>" in text and "  sofort: 1 ×" in text

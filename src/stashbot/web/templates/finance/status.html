@@ -22,21 +22,38 @@
     </tbody>
   </table>
   {% if by_purpose %}
+  <p class="hint">Nach Modul: {% for module, t in by_module.items() %}{{ {"finance": "Belege", "calendar": "Termine"}.get(module, module) }} ${{ "%.4f" | format(t.cost_usd) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
   <ul class="plain">
-    {% for purpose, t in by_purpose %}<li>{{ {"extract_batch": "Belege (Batch)", "extract_sync": "Belege (sofort)", "correction": "Korrekturen"}.get(purpose, purpose) }}: {{ t.calls }} × · ${{ "%.4f" | format(t.cost_usd) }}</li>{% endfor %}
+    {% for label, t in by_purpose %}<li>{{ label }}: {{ t.calls }} × · ${{ "%.4f" | format(t.cost_usd) }}</li>{% endfor %}
   </ul>
   {% endif %}
 </section>
+
+{% if calendar %}
+<section class="card">
+  <h2>Termine</h2>
+  <p class="hint">Google Kalender: {{ calendar.google }}</p>
+  <table class="num-table">
+    <tbody>
+      <tr><td>Eingänge warten auf Analyse</td><td>{{ calendar.counts.pending }}</td></tr>
+      <tr><td>Eingänge in Analyse</td><td>{{ calendar.counts.running }}</td></tr>
+      <tr><td>Termine im Review</td><td>{{ calendar.counts.draft }}</td></tr>
+      <tr><td>Übernommen, noch nicht in Google</td><td>{{ calendar.counts.waiting }}</td></tr>
+      <tr><td>Im Google Kalender</td><td>{{ calendar.counts.synced }}</td></tr>
+    </tbody>
+  </table>
+</section>
+{% endif %}
 
 <section class="card">
   <h2>Gemini-Jobs</h2>
   {% if open_batches %}<p class="notice">{{ open_batches | length }} Batch(es) offen.</p>{% endif %}
   {% if batches %}
   <table class="num-table">
-    <thead><tr><th>#</th><th>Art</th><th>Zustand</th><th>Belege</th><th>Angelegt</th></tr></thead>
+    <thead><tr><th>#</th><th>Modul</th><th>Art</th><th>Zustand</th><th>Einträge</th><th>Angelegt</th></tr></thead>
     <tbody>
     {% for b in batches %}
-      <tr><td>{{ b.id }}</td><td>{{ b.mode }}</td><td>{{ b.state }}</td><td>{{ b.request_count }}</td><td>{{ b.created_at[:16] | replace("T", " ") }}</td></tr>
+      <tr><td>{{ b.id }}</td><td>{{ {"finance": "Belege", "calendar": "Termine"}.get(b.module, b.module) }}</td><td>{{ b.mode }}</td><td>{{ b.state }}</td><td>{{ b.request_count }}</td><td>{{ b.created_at[:16] | replace("T", " ") }}</td></tr>
     {% endfor %}
     </tbody>
   </table>

@@ -11,6 +11,7 @@ import logging
 from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta
 
+from stashbot.ai.usage import UsageRecorder, usage_report
 from stashbot.clock import to_iso
 from stashbot.core.intake import IntakeItem
 from stashbot.core.messenger import Button, Keyboard, cb
@@ -294,6 +295,7 @@ class Dispatcher:
                     self._cmd_analyze,
                 ),
                 CommandSpec("review", "Offene Belege/Termine jetzt prüfen", self._cmd_review),
+                CommandSpec("usage", "KI-Verbrauch und Kosten nach Modul", self._cmd_usage),
             ]
         return commands
 
@@ -317,6 +319,15 @@ class Dispatcher:
             text += " 1 Eintrag wartet noch auf die Analyse (/analyze)."
         elif total.waiting:
             text += f" {total.waiting} Einträge warten noch auf die Analyse (/analyze)."
+        await self.ctx.messenger.send_text(event.chat_id, text)
+
+    async def _cmd_usage(self, event: CommandEvent) -> None:
+        settings = self.ctx.settings
+        recorder = UsageRecorder(self.ctx.db, self.ctx.clock, settings.ai.prices)
+        summary = await recorder.summary(settings.storage.tz)
+        text = usage_report(
+            summary, model=settings.ai.model, priced=(settings.ai.model or "") in settings.ai.prices
+        )
         await self.ctx.messenger.send_text(event.chat_id, text)
 
     async def _cmd_analyze(self, event: CommandEvent) -> None:

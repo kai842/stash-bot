@@ -125,7 +125,7 @@ async def test_usage(env: Env) -> None:
     await env.photo()
     await env.command("analyze", "now")
     text = await env.command("usage")
-    assert "Heute: 1 Aufrufe" in text and "Belege (sofort): 1" in text
+    assert "Heute: 1 Aufrufe" in text and "  sofort: 1 ×" in text and "<b>Belege</b>" in text
     # 1000 in × $1.50 + 250 out × $7.50 per million tokens, no batch discount
     assert "$0.0034" in text and "Kein Preis" not in text
 

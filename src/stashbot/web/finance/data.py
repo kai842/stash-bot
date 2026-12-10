@@ -378,6 +378,25 @@ class FinanceData:
             for s in ("pending", "batch_submitted", "awaiting_review", "analysis_failed")
         }
 
+    async def calendar_counts(self) -> dict[str, int]:
+        """Status page, only with the calendar module enabled (its tables exist then)."""
+        inputs = await self.db.fetch_one(
+            "SELECT SUM(status = 'pending') pending, SUM(status = 'batch_submitted') running"
+            " FROM cal_inputs"
+        )
+        events = await self.db.fetch_one(
+            "SELECT SUM(status = 'draft') draft,"
+            " SUM(status IN ('confirmed', 'sync_failed')) waiting,"
+            " SUM(status = 'synced') synced FROM cal_events"
+        )
+        return {
+            "pending": (inputs and inputs["pending"]) or 0,
+            "running": (inputs and inputs["running"]) or 0,
+            "draft": (events and events["draft"]) or 0,
+            "waiting": (events and events["waiting"]) or 0,
+            "synced": (events and events["synced"]) or 0,
+        }
+
     async def job_runs(self) -> list[aiosqlite.Row]:
         return await self.db.fetch_all("SELECT * FROM job_runs ORDER BY job")
 

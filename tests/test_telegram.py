@@ -215,10 +215,10 @@ async def test_runtime_post_init_wires_everything(
             "cancel",
             "analyze",  # core commands for all AI modules
             "review",
+            "usage",
             "private",
             "done",
             "cat",
-            "usage",
         ]
         assert (tmp_path / "data" / "vault" / "vault.db").is_file()
     finally:

@@ -4,7 +4,7 @@ Dein privater digitaler Eingang: Du schickst dem Telegram-Bot Fotos, Dokumente o
 er legt sie ab.
 
 - **Modus-Auswahl:** Nach dem Senden fragt der Bot „wohin damit?“ und du tippst auf
-  **💶 Finanzen** (später auch **📅 Termin**) oder **🗑️ Verwerfen**. Vorher wird nichts
+  **💶 Finanzen**, **📅 Termin** oder **🗑️ Verwerfen**. Vorher wird nichts
   heruntergeladen und nichts analysiert.
 - **Private Vault:** Nur im Private-Modus (`/private` … `/done`): Alles, was du dann schickst,
   wird verschlüsselt abgelegt und danach aus dem Chat gelöscht. Hier ist keine KI beteiligt. Nur
@@ -13,6 +13,10 @@ er legt sie ab.
 - **Finanzen:** Belege (Kassenbon, Rechnung, Flohmarkt-Foto). Einmal am Tag liest Gemini die
   Belege im Batch aus, um 09:00 bekommst du eine Review-Runde. Erst deine Bestätigung macht
   daraus eine Buchung. Fehlt der Preis, fragt der Bot danach.
+- **Termine:** Foto, PDF oder Text mit Terminen (Elternbrief, Terminzettel, Einladung). Gemini
+  liest alle Termine aus; stehen mehrere drauf, zählen nur die markierten (umkreist,
+  unterstrichen, abgehakt). Im Review bestätigst du jeden Termin, erst dann trägt der Bot ihn in
+  deinen Google Kalender ein, mit Erinnerungen.
 - **Web-App (PWA):** Übersicht, Buchungen, Kategorien, CSV-Export, Kosten, dazu der Vault mit
   Galerie. Sie ist nur in deinem Tailnet erreichbar (`tailscale serve`).
 
@@ -132,6 +136,9 @@ Parameter mit Standardwerten („Teil 2“):
 | `ai.api_key` | **Gemini**-Key (Paid Tier), kein anderer Anbieter (Abschnitt 3) |
 | `web.password_hash` | Ausgabe von `stashbot hash-password` (in einfachen Anführungszeichen `'…'`) |
 | `web.allowed_origins` | kommt in Schritt 6 dazu, z. B. `["https://stashbot.tail1234.ts.net"]` |
+| `calendar.client_id`, `calendar.client_secret` | nur für Termine: OAuth-Client aus Abschnitt 7 („Termine einrichten“) |
+
+Module schaltest du über `modules.enabled` ein (Teil 2), z. B. `["vault", "finance", "calendar"]`.
 
 Die Datei nutzt die TOML-Punkt-Schreibweise: `web.port = 8470` bedeutet dasselbe wie `port = 8470`
 unter `[web]`. Füge deshalb **keine** zusätzlichen `[telegram]`-, `[ai]`- oder `[web]`-Blöcke
@@ -261,8 +268,9 @@ Nach 5 Fehlversuchen ist der Login 15 Minuten gesperrt.
 
 | Was du schickst | Was passiert |
 |---|---|
-| Foto, PDF, Bild, Album oder Text | Karte „📥 1 Foto – wohin damit?“ mit **💶 Finanzen** und **🗑️ Verwerfen**. Die Karte zeigt weder Text noch Dateinamen. Bis du wählst, lädt der Bot nichts herunter |
+| Foto, PDF, Bild, Album oder Text | Karte „📥 1 Foto – wohin damit?“ mit **💶 Finanzen**, **📅 Termin** und **🗑️ Verwerfen**. Die Karte zeigt weder Text noch Dateinamen. Bis du wählst, lädt der Bot nichts herunter |
 | … dann **💶 Finanzen** | Die Karte wird zur Beleg-Karte (Ausgabe/Einnahme, Kategorie, Betrag). Analyse morgens um 06:00, Review um 09:00 |
+| … dann **📅 Termin** | Die Karte wird zur Termin-Karte. Analyse mit den Belegen um 06:00 (oder ⚡ sofort), Review direkt nach den Belegen |
 | … dann **🗑️ Verwerfen** | Die Karte verschwindet, deine Nachricht bleibt im Chat |
 | `/private` | Private-Modus (10 Minuten, jede Nachricht verlängert ihn, `/done` beendet ihn): **alles** geht verschlüsselt in den Vault und verschwindet aus dem Chat, auch Antworten auf Karten |
 | `/private <Text>` | Private-Modus an und den Text gleich als Notiz in den Vault |
@@ -273,8 +281,9 @@ kannst du noch wählen. Kurz nach dem 09:00-Review erinnert der Bot an Eingänge
 deine Auswahl warten (als Antwort auf die älteste Karte). `#private` hat keine Sonderbedeutung mehr: Sensibles nur im
 Private-Modus schicken.
 
-Weitere Befehle: `/review` (Review jetzt), `/analyze now` (Belege sofort analysieren, zum
-Standardpreis), `/cat` (Kategorien), `/usage` (KI-Kosten), `/cancel`, `/help`.
+Weitere Befehle: `/review` (Review jetzt, Belege und Termine), `/analyze now` (Belege und
+Termine sofort analysieren, zum Standardpreis), `/cat` (Kategorien), `/usage` (KI-Kosten nach
+Modul), `/cancel`, `/help`.
 
 **Review:** Jeder Beleg kommt als Karte mit Betrag, Händler, Datum und Kategorie. Du kannst:
 
@@ -292,12 +301,91 @@ landen auch sie im Vault.
 **Wenn der Vault-Upload scheitert** (z. B. Datei über 20 MB), bleibt deine Nachricht stehen und
 du bekommst eine Meldung. Sie wird nie an Finanzen weitergereicht.
 
+### Termine
+
+**Ablauf:** Foto, PDF oder Text schicken → **📅 Termin** → Gemini liest die Termine aus (06:00
+im Batch oder sofort mit ⚡) → Review in Telegram → nach deinem ✅ steht der Termin im Google
+Kalender. Ohne Bestätigung landet nichts in Google.
+
+- **Markierungen:** Stehen mehrere Termine auf dem Zettel und du hast welche umkreist,
+  unterstrichen, markiert oder abgehakt, kommen nur diese ins Review. Ohne Markierung kommen alle
+  (mit Hinweis, falls es mehrere sind).
+- **Review-Karte** `#T1`, `#T2` …: ✅ Übernehmen · ✏️ Titel · 📅 Datum · 🕐 Uhrzeit · ⏱ Ende ·
+  📍 Ort · 🖼️ Quelle (Foto/PDF für 10 Minuten) · ➕ weiterer Termin · 🗑️ Löschen. Unter der
+  Runde: „✅ Alle übernehmen“ (mit Rückfrage, Unvollständige werden übersprungen).
+- **Pflicht:** Titel und Datum. Fehlt eins, fragt ✅ zuerst danach.
+- **Ohne Uhrzeit = ganztägig.** Ohne Ende dauert ein Termin `calendar.default_duration_minutes`
+  (60 Minuten); die Karte zeigt dann „(Ende geschätzt)“.
+- **Erinnerungen:** `calendar.reminders_minutes` (Standard 1 Woche, 1 Tag, 1 Stunde vorher),
+  für ganztägige Termine `calendar.all_day_reminders_minutes`. Google rechnet bei ganztägigen
+  Terminen ab 00:00: „1 Stunde vorher“ ist dort 23:00 am Vorabend.
+- **Danach:** Die Karte zeigt „✅ Im Kalender.“ mit 🔗 Öffnen und 24 Stunden lang ↩️ Rückgängig
+  (löscht den Termin wieder aus Google).
+
+**Korrekturen** als Antwort auf die Karte oder mit Nummer:
+
+| Du schreibst | Ergebnis |
+|---|---|
+| `#T2 14:30` | Uhrzeit 14:30 (ohne KI) |
+| `#T2 14-16 Uhr` | 14:00 bis 16:00 |
+| `#T1 ganztägig` | ganztägig |
+| `#T3 nächsten Dienstag` / `#T3 12.3.` / `#T3 morgen` | neues Datum (ohne KI) |
+| `#T1 Ort Praxis Dr. Weber, Titel Zahnarzt Kontrolle` | Freitext → Gemini macht daraus eine geprüfte Änderung |
+| `#T2 löschen` | Termin gelöscht (über Gemini; 🗑️ auf der Karte geht ohne KI, ↩️ bis zur nächsten Runde) |
+
+Eine Antwort auf die Termin-**Eingangskarte**, bevor analysiert wurde, ist eine Notiz für die
+Analyse (z. B. „nur der Elternabend“).
+
+**Termine einrichten (einmalig, Google Kalender):**
+
+1. [Google Cloud Console](https://console.cloud.google.com) (das Gemini-Projekt geht auch):
+   **APIs & Dienste → Bibliothek → „Google Calendar API“ aktivieren.**
+2. **Google Auth Platform** (früher „OAuth-Zustimmungsbildschirm“):
+   - Branding: App-Name (z. B. „StashBot“), deine Adresse.
+   - Zielgruppe: **Extern**, deine Adresse als Testnutzer, dann **„App veröffentlichen“ →
+     „In Produktion“**. Im Status „Test“ verfällt die Anmeldung nach 7 Tagen.
+   - Datenzugriff: Bereich `https://www.googleapis.com/auth/calendar.events.owned` hinzufügen
+     (nur Termine in deinen eigenen Kalendern; der Bot kann keine fremden Kalender lesen).
+   - Clients: **Client erstellen → Typ „Desktop-App“** → Client-ID und Clientschlüssel kopieren.
+3. In `~/stash-bot/config.toml` oben `calendar.client_id = "…"` und
+   `calendar.client_secret = "…"` eintragen, `"calendar"` in `modules.enabled` aufnehmen und mit
+   `sudo bash deploy/update.sh --config` übernehmen (Abschnitt 8.1).
+4. Anmelden: `sudo stashbot-admin calendar auth`. Den Link im Browser **am Server** öffnen und
+   mit deinem Google-Konto zustimmen; die Warnung „Google hat diese App nicht überprüft“ ist bei
+   deiner eigenen App normal („Erweitert → Weiter zu StashBot“). Vom Laptop aus: vorher
+   `ssh -L 8765:127.0.0.1:8765 <server>`, oder nach der Zustimmung die Adresse aus der
+   Adresszeile (die Seite lädt dann nicht) ins Terminal einfügen.
+5. Prüfen: `sudo stashbot-admin calendar test` legt „StashBot-Test“ (morgen, ganztägig) an und
+   löscht ihn gleich wieder.
+
+Ein Neustart ist danach nicht nötig. Termine, die du vorher schon bestätigt hast, trägt der Bot
+innerhalb von 10 Minuten nach.
+
+**Wenn Google nicht erreichbar ist,** versucht der Bot es alle 10 Minuten wieder (mit wachsendem
+Abstand bis 6 Stunden) und meldet sich nach drei Fehlschlägen. Ist der Zugang abgelaufen oder
+widerrufen, kommt **ein** Hinweis; nach `sudo stashbot-admin calendar auth` geht es weiter, ohne
+dass Termine verloren gehen oder doppelt angelegt werden.
+
+**Grenzen:**
+
+- Nur ein Kalender (`calendar.calendar_id`, Standard `primary` = dein Hauptkalender).
+- Keine Serientermine und keine mehrtägigen Termine (ein Termin = ein Tag; für eine Woche
+  Ferien lieber einen ganztägigen Termin am ersten Tag oder in Google nachbearbeiten).
+- Nach dem Eintragen ändert der Bot den Termin nicht mehr. Änderungen machst du in Google;
+  ↩️ Rückgängig geht 24 Stunden lang.
+- Höchstens 30 Termine pro Eingang. Handschrift und schlechte Fotos können falsch gelesen werden:
+  Das Review ist dafür da, 🖼️ Quelle zeigt das Original.
+- Fotos, Bilder, PDFs und Text; keine Office-Dateien. Dateien bleiben nur bis zum Abschluss des
+  Reviews auf dem Server (kein Archiv).
+- Zeiten gelten in `storage.timezone` (Europe/Berlin).
+
 ### Web-App
 
 - **Übersicht:** Monatssaldo, 12-Monats-Verlauf, Ausgaben nach Kategorie
 - **Buchungen:** Suche, Filter, Bearbeiten, Belege ansehen, manuell anlegen, CSV-Export (Excel/
   LibreOffice, deutsches Format)
-- **Kategorien** und **Status** (Warteschlange, Batches, Kosten)
+- **Kategorien** und **Status** (Warteschlange, Termine und Google-Verbindung, Batches, Kosten
+  nach Modul, geplante Jobs)
 - **Vault:** Entsperren mit der Vault-Passphrase. Er sperrt sich nach 5 Minuten ohne Aktivität
   und spätestens nach 30 Minuten wieder, außerdem beim Abmelden und mit „🔒 Sperren“.
   - Galerie, Vorschau (Bilder, PDF, Text), Download, Löschen
@@ -386,6 +474,8 @@ Danach im Bot `/analyze now` schicken: So siehst du sofort, ob Key und Modell fu
 | **Gemini-Key** | Neuen Key in AI Studio anlegen (Projekt **mit** Abrechnung), `ai.api_key` ändern, wie in 8.1 übernehmen. Erst **danach** den alten Key in AI Studio löschen, sonst schlägt ein laufender Batch fehl (der Fallback holt das am nächsten Tag nach). |
 | **Bot-Token** | Bei @BotFather `/revoke` → Bot wählen → neuer Token. Der alte gilt sofort nicht mehr, der Bot ist bis zum Übernehmen offline. `telegram.bot_token` ändern, wie in 8.1 übernehmen. Chat-ID und Verlauf bleiben gleich. |
 | **Web-Passwort** | `.venv/bin/stashbot hash-password` → neuen Hash in `web.password_hash` (in `'…'`), wie in 8.1 übernehmen. Bestehende Anmeldungen bleiben gültig, bis sie ablaufen oder du dich abmeldest. |
+| **Google-Clientschlüssel** | In der Cloud Console beim Desktop-Client einen neuen Schlüssel anlegen, `calendar.client_secret` ändern, wie in 8.1 übernehmen, dann den alten Schlüssel löschen. Die Anmeldung bleibt gültig. |
+| **Google-Anmeldung** (Token) | Widerrufen unter [myaccount.google.com/permissions](https://myaccount.google.com/permissions) („StashBot“ entfernen), danach `sudo stashbot-admin calendar auth`. |
 | **Vault-Passphrase** | `sudo stashbot-admin vault passwd` (alte Passphrase nötig). Keine Config-Änderung, kein Neustart. Inhalte werden nicht neu verschlüsselt, nur der Schlüssel. |
 | **Vault-Passphrase vergessen** | `sudo stashbot-admin vault recover` mit dem Recovery-Key, dann neue Passphrase setzen. |
 
@@ -422,7 +512,9 @@ das nächste `update.sh --config` den Test-Token auf den Server.
 | `vault/vault.db`, `vault/blobs/` | Vault-Index und Dateien | nur Chiffrat |
 | `vault.key` | öffentlicher Schlüssel + mit Passphrase verschlüsselter privater Schlüssel | ohne Passphrase nutzlos |
 | `finance/` | Belegdateien (Inbox + Archiv) | **ja, Klartext** |
-| `config.toml` | Bot-Token, Gemini-Key, Passwort-Hash | **ja** |
+| `calendar/inbox/` | Termin-Fotos/-PDFs bis zum Abschluss des Reviews | **ja, Klartext** |
+| `calendar/google_token.json` | Google-Anmeldung (Refresh-Token) | **ja, Secret** |
+| `config.toml` | Bot-Token, Gemini-Key, Google-Clientschlüssel, Passwort-Hash | **ja** |
 
 Die Datenbanken werden im laufenden Betrieb konsistent kopiert (`sqlite3 .backup`) und auf
 Integrität geprüft. Unveränderte Dateien sind per Hardlink mit dem Vortag verbunden, deshalb
@@ -438,7 +530,7 @@ journalctl -u stashbot-backup -n 5            # letztes Ergebnis
 
 Das lokale Backup schützt vor Fehlern und kaputten Dateien, **nicht** vor dem Verlust der
 Festplatte. Kopiere den neuesten Stand regelmäßig vom Server weg, und zwar **verschlüsselt**, denn
-`finance/` und `config.toml` sind Klartext. Empfehlung: [restic](https://restic.net)
+`finance/`, `calendar/` und `config.toml` sind Klartext. Empfehlung: [restic](https://restic.net)
 auf eine externe Platte oder in einen Cloud-Speicher.
 
 ```bash
@@ -524,6 +616,9 @@ sudo stashbot-admin vault delete <ID-Präfix>   # endgültig löschen
 sudo stashbot-admin vault export <ID-Präfix> --out /opt/stashbot/data/tmp/export   # Klartext!
 sudo stashbot-admin vault export --all --out /opt/stashbot/data/tmp/export
 sudo stashbot-admin hash-password              # neuen Web-Passwort-Hash erzeugen
+sudo stashbot-admin calendar auth              # bei Google anmelden (Termine)
+sudo stashbot-admin calendar test              # Test-Termin anlegen und wieder löschen
+sudo stashbot-admin calendar status            # Google-Verbindung prüfen
 ```
 
 Logs:
@@ -547,6 +642,9 @@ Die Logs enthalten keine Inhalte, keine Secrets und beim Vault nur Item-IDs.
 | „Vault noch nicht eingerichtet“ | `sudo stashbot-admin vault init` |
 | Vault-Upload lehnt Dateien ab | Telegram-Bots dürfen höchstens 20 MB herunterladen |
 | Belege werden nicht analysiert | `/usage` und Statusseite. Ist der Gemini-Key gesetzt und das Projekt im Paid Tier? `/analyze now` testet sofort |
+| Termine kommen nicht in Google | `sudo stashbot-admin calendar status`. „nicht angemeldet“ oder „abgelaufen“ → `sudo stashbot-admin calendar auth`. Statusseite zeigt, wie viele Termine warten |
+| `calendar auth`: „kein Refresh-Token“ | Unter myaccount.google.com/permissions „StashBot“ entfernen und erneut anmelden |
+| Anmeldung läuft nach 7 Tagen ab | Die App steht in der Cloud Console noch auf „Test“: auf „In Produktion“ stellen, neu anmelden |
 | Passphrase vergessen | `sudo stashbot-admin vault recover` mit dem Recovery-Key |
 
 ---
