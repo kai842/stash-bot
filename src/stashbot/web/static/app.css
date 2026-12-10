@@ -272,3 +272,8 @@ input[type="color"] { padding: 0.15rem; height: 40px; }
   .chart .s-income, .chart .s-expense { fill: CanvasText; }
   .meter .fill { stroke: CanvasText; }
 }
+
+.upload-status { list-style: none; padding: 0; margin: 0.8rem 0; }
+.upload-status li { padding: 0.3rem 0; overflow-wrap: anywhere; }
+.upload-status li.ok { color: var(--good); }
+.upload-status li.err { color: var(--bad); }

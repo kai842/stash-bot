@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Vault – Hochladen{% endblock %}
+{% block head %}<script src="/static/vault-upload.js?v={{ version }}" defer></script>{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>⬆ In den Vault hochladen</h1>
+  {% if not initialized %}
+  <p class="alert">Der Vault ist noch nicht eingerichtet. Auf dem Server einmalig
+    <code>stashbot vault init</code> ausführen.</p>
+  {% else %}
+  <p class="hint">Die Dateien gehen direkt an deinen Server und werden dort sofort verschlüsselt.
+    Kein Dritter sieht sie. Dafür ist kein Entsperren nötig. Höchstens {{ max_mb }} MB pro Datei.</p>
+  <form id="vault-upload" class="form" data-csrf="{{ csrf_token }}" data-max-mb="{{ max_mb }}">
+    <label>Dateien
+      <input type="file" name="files" multiple required>
+    </label>
+    <label>Titel (optional, gilt für alle Dateien)
+      <input type="text" name="title" maxlength="300" autocomplete="off">
+    </label>
+    <button type="submit" class="primary">Verschlüsselt speichern</button>
+  </form>
+  <noscript><p class="alert">Der Upload braucht JavaScript.</p></noscript>
+  <ul id="upload-status" class="upload-status" aria-live="polite"></ul>
+  <p><a class="button" href="/vault">Zum Vault</a></p>
+  <p class="hint">Das Original liegt danach weiter auf deinem Gerät – bei Bedarf dort löschen.</p>
+  {% endif %}
+</section>
+{% endblock %}

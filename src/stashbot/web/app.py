@@ -56,6 +56,7 @@ HERE = Path(__file__).parent
 STATIC_DIR = HERE / "static"
 TEMPLATE_DIR = HERE / "templates"
 MAX_BODY_BYTES = 25 * 1024 * 1024
+VAULT_UPLOAD_PATH = "/vault/upload"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 SWEEP_SECONDS = 30
 # Overwrite (not setdefault) on every /vault response: nothing decrypted may end up in a cache.
@@ -276,7 +277,10 @@ def create_app(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         length = request.headers.get("content-length")
-        if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
+        limit = MAX_BODY_BYTES
+        if request.url.path == VAULT_UPLOAD_PATH:  # streamed + capped in the route itself
+            limit = max(limit, settings.vault.web_max_upload_mb * 1024 * 1024)
+        if length and length.isdigit() and int(length) > limit:
             return PlainTextResponse("Datei zu groß.", status_code=413)
         if request.method in UNSAFE_METHODS and not origin_ok(
             request.headers.get("origin"),

@@ -775,6 +775,18 @@ nach Zweck. Die Web-App zeigt dieselben Zahlen mit Diagramm.
   kommen mit `Content-Security-Policy: sandbox; default-src 'none'` (in Chrome 159 und Firefox
   geprüft: Der PDF-Viewer funktioniert damit). „Sperren“ sendet zusätzlich `Clear-Site-Data: "cache"`. Der Service Worker
   ignoriert `/vault` explizit.
+- **Web-Upload in den Vault (nach v1, 2026-12-10):** Alternative zu Telegram für hochsensible
+  Dateien, die Telegram nicht sehen soll. `GET/POST /vault/upload`, nur Web-Anmeldung, **kein
+  Unlock** (verschlüsselt wird wie beim Bot nur mit dem Public Key über `VaultWriter`,
+  `source = "web"`). **Kein Multipart:** Starlette spoolt Datei-Teile über 1 MB in eine
+  Temp-Datei, das wäre Klartext auf der Platte (AGENTS.md Regel 3). Darum sendet
+  `static/vault-upload.js` jede Datei als rohen Request-Body; der Server liest `request.stream()`
+  in ein `bytearray` mit Grenze `vault.web_max_upload_mb` (Standard 50, max. 200; die globale
+  25-MB-Grenze gilt für diesen Pfad nicht) und `wipe()`t es danach. CSRF über `X-CSRF-Token`,
+  Origin-Check wie überall; Dateiname/Titel per Header (percent-encoded, Pfadanteile entfernt).
+  Fail-closed: jeder Fehler → JSON-Fehlermeldung, nichts gespeichert. **Vorgabe des Users:** Der
+  Telegram-Bot erwähnt diesen Weg nirgends (Test `test_bot_never_mentions_web_upload`); er ist nur
+  in README und PLAN dokumentiert.
 - Die Web-App ruft **nie** Gemini auf und sendet nichts an Telegram. Die einzige Ausnahme ist die
   Unlock-Warnung (direkter `sendMessage`-Aufruf über httpx mit dem Bot-Token, keine Abhängigkeit
   von PTB).

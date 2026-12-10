@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -18,13 +20,14 @@ from stashbot.config import Settings
 from stashbot.core.db import Database
 from stashbot.core.migrations import apply_migrations
 from stashbot.modules.finance.schema import FINANCE_MIGRATIONS
-from stashbot.modules.vault.keyfile import init_vault, read_public_key
+from stashbot.modules.vault.keyfile import init_vault, read_keyfile, read_public_key
+from stashbot.modules.vault.reader import VaultReader
 from stashbot.modules.vault.service import PlainItem, VaultWriter
 from stashbot.modules.vault.store import VaultStore
 from stashbot.web.app import WebState, create_app
 from stashbot.web.vault.keyring import VaultKeyring
 from stashbot.web.vault.notify import NullNotifier, notifier_from
-from stashbot.web.vault.routes import VAULT_COOKIE
+from stashbot.web.vault.routes import VAULT_COOKIE, kind_for
 from tests.test_web import ORIGIN, PASSWORD, make_settings
 from tests.vault_helpers import FAST_KDF, PASSPHRASE, jpeg_bytes
 
@@ -379,3 +382,150 @@ async def test_delete_needs_unlock(vweb: VaultWeb) -> None:
 async def test_service_worker_skips_vault(vweb: VaultWeb) -> None:
     script = (await vweb.client.get("/sw.js")).text
     assert 'url.pathname.startsWith("/vault")) return' in script
+
+
+# --- upload via web (alternative to Telegram) --------------------------------------------------
+
+UPLOAD_SRC = [
+    Path(__file__).parents[1] / "src" / "stashbot" / sub
+    for sub in ("sources/telegram", "modules/vault", "modules/finance", "core")
+]
+
+
+async def upload(
+    vweb: VaultWeb,
+    data: bytes,
+    *,
+    mime: str = "application/pdf",
+    name: str | None = "Ausweis.pdf",
+    title: str | None = None,
+    token: str | None = None,
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
+    h = {
+        "x-csrf-token": token if token is not None else await vweb.csrf("/vault/upload"),
+        "content-type": mime,
+    }
+    if name is not None:
+        h["x-filename"] = quote(name)
+    if title is not None:
+        h["x-title"] = quote(title)
+    h.update(headers or {})
+    return await vweb.client.post("/vault/upload", content=data, headers=h)
+
+
+async def private_reader(vweb: VaultWeb) -> VaultReader:
+    key = read_keyfile(vweb.settings.storage.vault_key_path).unlock(PASSPHRASE)
+    return VaultReader(await vweb.state.vault_store(), key)
+
+
+async def test_upload_page_without_unlock(vweb: VaultWeb) -> None:
+    page = await vweb.client.get("/vault/upload")
+    assert page.status_code == 200 and 'id="vault-upload"' in page.text
+    assert "/static/vault-upload.js" in page.text and "<noscript>" in page.text
+    assert page.headers["cache-control"] == "no-store, max-age=0"
+    assert "/vault/upload" in (await vweb.client.get("/vault")).text
+
+
+async def test_upload_encrypts_without_unlock(
+    vweb: VaultWeb, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    data = b"%PDF-1.7 geheim " * 1000
+    response = await upload(vweb, data, name="Pässe/../Ausweis Kai.pdf", title="Ausweis 2026")
+    assert response.status_code == 201, response.text
+    item_id = response.json()["id"]
+    reader = await private_reader(vweb)
+    record = await (await vweb.state.vault_store()).get(item_id)
+    assert record is not None
+    meta, content = await reader.content(record)
+    assert content == data
+    assert (meta.kind, meta.mime, meta.source) == ("document", "application/pdf", "web")
+    assert meta.original_name == "Ausweis Kai.pdf" and meta.title == "Ausweis 2026"
+    assert meta.received_at == vweb.clock.now()
+    # no plaintext anywhere below data_dir, nothing but ids in the log
+    for path in vweb.settings.storage.data_dir.rglob("*"):
+        if path.is_file():
+            blob = path.read_bytes()
+            assert b"geheim" not in blob and b"Ausweis" not in blob, path
+    assert "Ausweis" not in caplog.text and item_id in caplog.text
+
+
+async def test_upload_image_gets_thumbnail_and_shows_in_gallery(unlocked: VaultWeb) -> None:
+    response = await upload(unlocked, jpeg_bytes(), mime="image/jpeg", name="foto.jpg")
+    assert response.status_code == 201
+    item_id = response.json()["id"]
+    record = await (await unlocked.state.vault_store()).get(item_id)
+    assert record is not None and record.has_thumb
+    page = await unlocked.client.get(f"/vault/items/{item_id}")
+    assert "Web-Upload" in page.text and "photo" in page.text
+    assert f"/vault/items/{item_id}/thumb" in (await unlocked.client.get("/vault")).text
+
+
+async def test_upload_defaults_without_name_or_type(vweb: VaultWeb) -> None:
+    response = await upload(vweb, b"abc", mime="nonsense", name=None)
+    assert response.status_code == 201
+    reader = await private_reader(vweb)
+    record = await (await vweb.state.vault_store()).get(response.json()["id"])
+    assert record is not None
+    meta = reader.decrypt_meta(record)
+    assert meta.mime == "application/octet-stream" and meta.original_name is None
+
+
+async def test_upload_needs_csrf_origin_and_login(vweb: VaultWeb) -> None:
+    assert (await upload(vweb, b"x", token="falsch")).status_code == 403
+    assert (await upload(vweb, b"x", token="")).status_code == 403
+    foreign = await upload(vweb, b"x", headers={"origin": "https://evil.example"})
+    assert foreign.status_code == 403
+    token = await vweb.csrf("/vault/upload")
+    await vweb.client.post("/logout", data={"csrf_token": token})
+    anonymous = await upload(vweb, b"x", token=token)
+    assert anonymous.status_code in (303, 401)
+    assert await (await vweb.state.vault_store()).records() == []
+
+
+async def test_upload_limits(vweb: VaultWeb) -> None:
+    vweb.settings.vault.web_max_upload_mb = 1
+    too_big = await upload(vweb, b"x" * (1024 * 1024 + 1))
+    assert too_big.status_code == 413
+
+    async def chunks() -> AsyncIterator[bytes]:
+        for _ in range(3):
+            yield b"y" * (512 * 1024)
+
+    token = await vweb.csrf("/vault/upload")
+    streamed = await vweb.client.post(
+        "/vault/upload", content=chunks(), headers={"x-csrf-token": token}
+    )
+    assert streamed.status_code == 413
+    assert (await upload(vweb, b"")).status_code == 400
+    assert await (await vweb.state.vault_store()).records() == []
+
+
+async def test_upload_not_initialized(vweb: VaultWeb) -> None:
+    token = await vweb.csrf("/vault/upload")
+    vweb.settings.storage.vault_key_path.unlink()
+    response = await upload(vweb, b"x", token=token)
+    assert response.status_code == 409 and "nicht eingerichtet" in response.json()["error"]
+
+
+def test_kind_for_mime() -> None:
+    assert kind_for("image/png") == "photo" and kind_for("video/mp4") == "video"
+    assert kind_for("audio/ogg") == "audio" and kind_for("text/plain") == "document"
+
+
+def test_bot_never_mentions_web_upload() -> None:
+    """User decision: the upload path is documented in README/PLAN only, never in the chat."""
+    for root in UPLOAD_SRC:
+        for path in root.rglob("*.py"):
+            text = path.read_text(encoding="utf-8").lower()
+            for word in ("vault/upload", "hochlad", "web-upload"):
+                assert word not in text, f"{path} erwähnt {word}"
+
+
+async def test_upload_may_exceed_global_body_limit(vweb: VaultWeb) -> None:
+    data = b"z" * (26 * 1024 * 1024)  # above the app-wide 25 MB, below vault.web_max_upload_mb
+    response = await upload(vweb, data, mime="application/octet-stream", name="gross.bin")
+    assert response.status_code == 201
+    other = await vweb.client.post("/login", content=data)
+    assert other.status_code == 413

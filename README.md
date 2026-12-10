@@ -290,6 +290,30 @@ du bekommst eine Meldung. Sie wird nie an Finance weitergereicht.
   - Galerie, Vorschau (Bilder, PDF, Text), Download, Löschen
   - **Jeder Fehlversuch** beim Entsperren meldet der Bot dir per Telegram. Nach 5 Fehlversuchen
     ist das Entsperren 15 Minuten gesperrt.
+  - **⬆ Hochladen:** Dateien direkt in den Vault legen, ohne Telegram (siehe unten).
+
+### Sensible Dateien ohne Telegram ablegen
+
+Für Dokumente, die **niemand außer dir** sehen soll (Ausweis-, Pass- oder Kartenscans, Verträge,
+Gesundheitsunterlagen), gibt es einen zweiten Weg in den Vault: **Web-App → Vault → ⬆ Hochladen**
+(`/vault/upload`).
+
+|  | Telegram (`/private`, `#private`) | Web-App-Upload |
+|---|---|---|
+| Wer sieht die Datei unterwegs? | **Telegram** (Bot-Chats sind nicht Ende-zu-Ende-verschlüsselt), dazu Benachrichtigungen und Chat-Backups am Handy | **Niemand**: HTTPS über dein Tailnet direkt zum Server |
+| Verschlüsselung | auf dem Server, im RAM | auf dem Server, im RAM (gleiches Verfahren) |
+| Entsperren nötig? | nein | nein (nur Web-Anmeldung) |
+| Größte Datei | 20 MB (Telegram-Grenze) | `vault.web_max_upload_mb`, Standard 50 MB |
+| Bequemlichkeit | Teilen aus jeder App, auch ohne Tailscale | Tailscale muss verbunden sein |
+| Original danach | Bot löscht die Nachricht | bleibt auf deinem Gerät – bei Bedarf selbst löschen |
+
+So funktioniert es: Die Seite schickt jede Datei einzeln an den Server. Der liest sie in den
+Arbeitsspeicher, verschlüsselt sie mit dem öffentlichen Schlüssel und schreibt nur das Chiffrat
+auf die Platte – keine Zwischendatei, kein Klartext auf der Platte. Der Upload braucht
+JavaScript. Mehrere Dateien auf einmal und ein gemeinsamer Titel sind möglich. In der Detailansicht
+steht als Eingang „Web-Upload“ bzw. „Telegram“.
+
+Der Bot weist bewusst nicht auf diesen Weg hin; er ist nur hier dokumentiert.
 
 ---
 
@@ -455,6 +479,8 @@ Datenbanken in die Hände bekommt, sieht nur Chiffrat. Gegen Folgendes schützt 
 - **Telegram:** Bis der Bot deine Nachricht löscht (Sekunden), liegt sie auf Telegram-Servern
   und auf deinen Geräten. Telegram-Bot-Chats sind **nicht Ende-zu-Ende-verschlüsselt**.
   Benachrichtigungs-Vorschauen, Screenshots oder Backups deines Handys können Kopien enthalten.
+  **Für hochsensible Dokumente deshalb den Upload in der Web-App nutzen** (Abschnitt 7,
+  „Sensible Dateien ohne Telegram ablegen“): Dort sieht außer deinem Server niemand die Datei.
 - **Der Server, solange er läuft:** Wer root auf dem Server hat, während der Vault in der Web-App
   entsperrt ist, kann den Schlüssel aus dem Arbeitsspeicher lesen. Root kann auch den Code so
   ändern, dass er deine Passphrase mitschneidet.

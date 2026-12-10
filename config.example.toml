@@ -55,6 +55,8 @@ vault.max_file_mb = 20
 # Web: automatische Sperre nach Inaktivität bzw. spätestens nach dieser Dauer.
 vault.web_idle_lock_minutes = 5
 vault.web_max_unlock_minutes = 30
+# Größte Datei beim Upload über die Web-App in MB (wird zum Verschlüsseln kurz im RAM gehalten).
+vault.web_max_upload_mb = 50
 
 # ── Finanzen ────────────────────────────────────────────────────────────────────────────
 finance.default_currency = "EUR"

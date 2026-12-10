@@ -119,6 +119,8 @@ class VaultSettings(BaseModel):
     max_file_mb: int = Field(default=20, ge=1, le=20)  # Bot API download limit
     web_idle_lock_minutes: int = Field(default=5, ge=1, le=120)
     web_max_unlock_minutes: int = Field(default=30, ge=1, le=720)
+    # Web upload only (held in RAM while encrypting); Telegram stays at max_file_mb.
+    web_max_upload_mb: int = Field(default=50, ge=1, le=200)
 
 
 class FinanceSettings(BaseModel):

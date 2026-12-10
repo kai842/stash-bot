@@ -16,7 +16,7 @@
   <dl class="facts">
     {% if item.title %}<dt>Titel</dt><dd>{{ item.title }}</dd>{% endif %}
     {% if item.original_name %}<dt>Datei</dt><dd>{{ item.original_name }}</dd>{% endif %}
-    <dt>Eingang</dt><dd>{{ item.when }}</dd>
+    <dt>Eingang</dt><dd>{{ item.when }} · {{ item.source }}</dd>
     <dt>Art</dt><dd>{{ item.kind }} · {{ item.mime }}</dd>
     <dt>Größe</dt><dd>{{ item.size }}</dd>
   </dl>

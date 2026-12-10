@@ -3,6 +3,7 @@
 {% block head %}{% include "vault/_autolock.html" %}{% endblock %}
 {% block content %}
 {% with heading="🔓 Vault" %}{% include "vault/_lockbar.html" %}{% endwith %}
+<p class="actions"><a class="button" href="/vault/upload">⬆ Hochladen</a></p>
 {% if items %}
 <p class="hint">{{ items | length }} Einträge</p>
 <ul class="gallery">
@@ -21,6 +22,6 @@
   {% endfor %}
 </ul>
 {% else %}
-<p class="empty">Noch nichts im Vault. Im Bot <code>/private</code> senden oder eine Nachricht mit <code>#private</code> ablegen.</p>
+<p class="empty">Noch nichts im Vault. Oben „Hochladen“ wählen, oder im Bot <code>/private</code> senden bzw. eine Nachricht mit <code>#private</code> ablegen.</p>
 {% endif %}
 {% endblock %}

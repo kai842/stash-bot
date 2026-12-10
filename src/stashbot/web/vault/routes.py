@@ -17,20 +17,27 @@ import logging
 import re
 from dataclasses import dataclass
 from typing import Annotated, Any
+from urllib.parse import unquote
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.responses import Response
 
 from stashbot.clock import to_iso
-from stashbot.modules.vault.crypto import InvalidPassphraseError, VaultCryptoError
-from stashbot.modules.vault.keyfile import KeyFileError, VaultNotInitializedError, read_keyfile
+from stashbot.modules.vault.crypto import InvalidPassphraseError, VaultCryptoError, wipe
+from stashbot.modules.vault.keyfile import (
+    KeyFileError,
+    VaultNotInitializedError,
+    read_keyfile,
+    read_public_key,
+)
 from stashbot.modules.vault.models import VaultMeta
 from stashbot.modules.vault.reader import VaultEntry, VaultReader
+from stashbot.modules.vault.service import PlainItem, VaultWriter
 from stashbot.modules.vault.store import VaultRecord, VaultStore, VaultStoreError
 from stashbot.web.app import CsrfForm, WebState, render, require_session, state
-from stashbot.web.security import Session
+from stashbot.web.security import CSRF_HEADER, Session, csrf_ok
 from stashbot.web.vault.keyring import Unlocked, VaultLockedError
 
 log = logging.getLogger(__name__)
@@ -47,6 +54,9 @@ INLINE_MIMES = frozenset(
 IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
 TEXT_PREVIEW_BYTES = 200_000
 SANDBOX = "sandbox; default-src 'none'; img-src 'self'"
+MAX_NAME = 200
+MAX_TITLE = 300
+SOURCE_LABELS = {"telegram": "Telegram", "web": "Web-Upload"}
 KIND_ICONS = {
     "photo": "🖼️",
     "document": "📄",
@@ -274,6 +284,7 @@ async def item_page(request: Request, item_id: str, vault: Vault) -> HTMLRespons
         "kind": meta.kind,
         "icon": KIND_ICONS.get(meta.kind, "📦"),
         "mime": meta.mime,
+        "source": SOURCE_LABELS.get(meta.source, meta.source),
         "size": _size(meta.plain_size),
         "filename": meta.suggested_filename(record.id),
         "image": meta.mime in IMAGE_MIMES,
@@ -353,3 +364,107 @@ async def delete_item(request: Request, item_id: str, vault: Vault, _: CsrfForm)
     if deleted:
         log.info("Vault-Eintrag %s im Web gelöscht", item_id)
     return RedirectResponse("/vault", status_code=303)
+
+
+# --- upload (alternative to Telegram: nobody but this server sees the file) --------------------
+#
+# Deliberately NOT multipart: Starlette spools file parts above 1 MB into a temporary file on
+# disk, which would put vault plaintext on the platter (AGENTS.md rule 3). The page's script
+# sends each file as the raw request body; it is read into a bytearray, encrypted with the
+# public key (no unlock needed) and wiped.
+
+
+class UploadError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _header_text(request: Request, name: str, limit: int) -> str | None:
+    raw = request.headers.get(name)
+    if not raw:
+        return None
+    text = unquote(raw, errors="replace").replace("\x00", "").strip()
+    return text[:limit] or None
+
+
+def _clean_name(name: str | None) -> str | None:
+    if name is None:
+        return None
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return base[:MAX_NAME] if base and base not in {".", ".."} else None
+
+
+def _mime(request: Request) -> str:
+    raw = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    return raw if re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", raw) else "application/octet-stream"
+
+
+def kind_for(mime: str) -> str:
+    major = mime.split("/", 1)[0]
+    return {"image": "photo", "video": "video", "audio": "audio"}.get(major, "document")
+
+
+async def _read_body(request: Request, limit: int, buffer: bytearray) -> None:
+    length = request.headers.get("content-length")
+    if length is not None and length.isdigit() and int(length) > limit:
+        raise UploadError(413, "Datei zu groß.")
+    async for chunk in request.stream():
+        if len(buffer) + len(chunk) > limit:
+            raise UploadError(413, "Datei zu groß.")
+        buffer.extend(chunk)
+    if not buffer:
+        raise UploadError(400, "Leere Datei.")
+
+
+@router.get("/upload", response_class=HTMLResponse)
+async def upload_page(request: Request) -> HTMLResponse:
+    web = state(request)
+    return render(
+        request,
+        "vault/upload.html",
+        initialized=web.settings.storage.vault_key_path.is_file(),
+        max_mb=web.settings.vault.web_max_upload_mb,
+        **_base(),
+    )
+
+
+@router.post("/upload", response_model=None)
+async def upload(request: Request) -> Response:
+    web = state(request)
+    session: Session = request.state.session
+    if not csrf_ok(session, request.headers.get(CSRF_HEADER)):
+        return JSONResponse({"error": "Sitzung abgelaufen – Seite neu laden."}, status_code=403)
+    limit = web.settings.vault.web_max_upload_mb * 1024 * 1024
+    buffer = bytearray()
+    try:
+        try:
+            public_key, version = read_public_key(web.settings.storage.vault_key_path)
+        except VaultNotInitializedError as exc:
+            raise UploadError(409, "Der Vault ist noch nicht eingerichtet.") from exc
+        except KeyFileError as exc:
+            raise UploadError(500, "vault.key ist beschädigt – siehe Server-Log.") from exc
+        await _read_body(request, limit, buffer)
+        mime = _mime(request)
+        item = PlainItem(
+            data=buffer,
+            kind=kind_for(mime),
+            mime=mime,
+            original_name=_clean_name(_header_text(request, "x-filename", 1000)),
+            title=_header_text(request, "x-title", MAX_TITLE),
+            received_at=web.clock.now(),
+        )
+        store = await web.vault_store()
+        try:
+            record = await VaultWriter(store, public_key, version).write(item, source="web")
+        except (VaultStoreError, VaultCryptoError, OSError) as exc:
+            raise UploadError(500, "Speichern fehlgeschlagen – nichts gespeichert.") from exc
+    except UploadError as exc:
+        if exc.status >= 500:
+            log.error("Vault-Upload fehlgeschlagen (%s)", exc.status)
+        return JSONResponse({"error": exc.message}, status_code=exc.status)
+    finally:
+        wipe(buffer)
+    log.info("Vault: Web-Upload gespeichert: %s", record.id)
+    return JSONResponse({"id": record.id}, status_code=201)
