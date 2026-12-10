@@ -122,6 +122,10 @@ class BaseModule:
     def commands(self) -> Sequence[CommandSpec]:
         return ()
 
+    def help_text(self) -> str | None:
+        """One HTML line for /help and /start describing how to use this module."""
+        return None
+
     def jobs(self) -> Sequence[JobSpec]:
         return ()
 

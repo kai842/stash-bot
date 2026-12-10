@@ -82,7 +82,8 @@ async def test_commands(core_db: Database, clock: FrozenClock) -> None:
     await dispatcher.handle_command(_cmd("help"))
     help_text = harness.messenger.texts[-1]  # type: ignore[attr-defined]
     assert "/private" in help_text and "/start" not in help_text
-    assert "#private" not in help_text and "💶 Finanzen" in help_text
+    assert "#private" not in help_text
+    assert "„wohin damit?“: 💶 Finanzen oder 🗑️ Verwerfen." in help_text
     await dispatcher.handle_command(_cmd("nope"))
     assert "Unbekannter Befehl" in harness.messenger.texts[-1]  # type: ignore[attr-defined]
 

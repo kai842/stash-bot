@@ -287,14 +287,20 @@ class Dispatcher:
 
     async def _cmd_help(self, event: CommandEvent) -> None:
         lines = ["<b>StashBot</b>", ""]
+        choices = [f"{m.pick_icon} {m.pick_label}".strip() for m in self.router.pickable]
+        if choices:
+            lines.append(
+                "📥 Foto, PDF oder Text schicken – ich frage dann „wohin damit?“: "
+                + ", ".join(choices)
+                + " oder 🗑️ Verwerfen."
+            )
+        lines += [text for m in self.modules if (text := m.help_text())]
+        lines += ["", "<b>Befehle</b>"]
         lines += [
             f"/{spec.name} – {html.escape(spec.description)}"
             for spec in self._commands.values()
             if spec.show_in_menu
         ]
-        labels = [f"{m.pick_icon} {m.pick_label}".strip() for m in self.router.pickable]
-        if labels:
-            lines += ["", "Nach dem Senden fragt der Bot, wohin damit: " + ", ".join(labels) + "."]
         await self.ctx.messenger.send_text(event.chat_id, "\n".join(lines))
 
     async def _cmd_cancel(self, event: CommandEvent) -> None:

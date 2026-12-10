@@ -305,3 +305,13 @@ async def test_mode_ttl(env: VaultEnv) -> None:
     state = await env.dispatcher.ctx.chat_state.get(1, "mode")
     assert state is not None
     assert state.expires_at - env.dispatcher.ctx.clock.now() == timedelta(minutes=10)
+
+
+async def test_help_explains_both_ways(env: VaultEnv) -> None:
+    env.finance.pick_icon = "💶"  # type: ignore[misc]
+    env.finance.pick_label = "Finanzen"  # type: ignore[misc]
+    await env.dispatcher.handle_command(CommandEvent(1, 5, "start", "", NOW))
+    text = env.messenger.texts[-1]
+    assert "„wohin damit?“: 💶 Finanzen oder 🗑️ Verwerfen." in text
+    assert "erst /private, dann senden" in text and "/done" in text
+    assert text.index("wohin damit") < text.index("<b>Befehle</b>")

@@ -94,6 +94,12 @@ class VaultModule(BaseModule):
             CommandSpec("done", "Private-Modus beenden", self._cmd_done),
         ]
 
+    def help_text(self) -> str | None:
+        return (
+            "🔒 Sensibles: erst /private, dann senden – alles geht verschlüsselt in den Vault "
+            "und verschwindet aus dem Chat. /done beendet den Modus."
+        )
+
     async def _cmd_private(self, event: CommandEvent) -> None:
         await self._activate_mode(event.chat_id)
         if event.args:
