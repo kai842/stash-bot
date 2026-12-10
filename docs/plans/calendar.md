@@ -1,0 +1,259 @@
+# Plan: Modul `calendar` – Termine aus Bildern/Text → Review in Telegram → Google Calendar
+
+> **Übergabe an eine neue Session.** Lies zuerst `AGENTS.md` (harte Regeln) und `PLAN.md`
+> (Architektur; v1 ist fertig und produktiv). Status: **Entwurf, Entscheidungen E-K1 bis E-K8 vom
+> User noch freizugeben.** Arbeite in den Meilensteinen unten; nach jedem: Gates grün, Commit,
+> Push, Checkbox abhaken. Optional später: E-Mail-Eingang (`docs/plans/email-intake.md`) liefert
+> ebenfalls `#termin`-Eingänge an dieses Modul.
+
+## 1. Ziel (Anforderungen des Users)
+
+1. Fotos, Screenshots, PDFs oder Freitext mit Terminen schicken.
+2. Die KI liest die Termine aus. **Stehen mehrere Termine auf dem Bild, zählen nur die markierten**
+   (umkreist, unterstrichen, Textmarker, abgehakt).
+3. Nach der Analyse kommen die Termine im **09:00-Review in Telegram**. Dort kann der User
+   bestätigen, ändern, ergänzen (auch den **Titel**, wenn z. B. nur ein Datum erkannt wurde),
+   die **Uhrzeit** nachtragen (optional – ohne Uhrzeit = **ganztägiger Termin**) und **einzelne
+   Termine löschen**.
+4. Erst nach Bestätigung legt StashBot die Termine **automatisch im Google Calendar** an, mit
+   Erinnerungen **1 Woche, 1 Tag und 1 Stunde vorher**.
+5. Nur Termine, keine Finanz-Logik. Die KI schlägt nur vor (AGENTS-Regel 7 gilt analog).
+
+## 2. Entscheidungen (Empfehlung, vom User freizugeben)
+
+| # | Frage | Empfehlung | Begründung |
+|---|---|---|---|
+| E-K1 | Wie kommt ein Eingang zum Modul? | Tag **`#termin`** (Caption/Text) **und** Befehl **`/termin`** als Chat-Modus (10 min, `/done` beendet) – wie `/private` beim Vault | Fallback bleibt Finance. Ohne explizites Signal würde jedes Foto beide Analysen kosten. |
+| E-K2 | Google-Zugang | **OAuth als der User** („Desktop-App“-Client im eigenen Google-Cloud-Projekt), App-Status **„In Produktion“** (nicht „Test“), einmalige Anmeldung per `stashbot calendar auth` | **Kein Service-Account:** Erinnerungen sind laut Google privat pro authentifiziertem Nutzer; Overrides eines Service-Accounts würden beim User nicht erinnern. Im Status „Test“ verfallen Refresh-Tokens nach 7 Tagen. |
+| E-K3 | Welcher Kalender / Scope? | **Hauptkalender** (`calendar_id = "primary"`) mit Scope `calendar.events.owned`. Alternative: eigener Kalender „StashBot“ mit dem engeren Scope `calendar.app.created` | `events.owned` = nur Termine in eigenen Kalendern, kein Lesen fremder Kalender. Ein eigener Kalender wäre noch enger und farblich getrennt – Geschmackssache des Users. |
+| E-K4 | Mehrere Termine, aber **nichts markiert** | **Alle vorschlagen** mit Warnung „⚠️ Keine Markierung erkannt – nicht benötigte löschen“ | Nichts geht verloren; Löschen ist ein Tap. |
+| E-K5 | Uhrzeit ohne Ende | Ende = Start + `calendar.default_duration_minutes` (60), im Review änderbar | Google verlangt ein Ende. |
+| E-K6 | Erinnerungen | `calendar.reminders_minutes = [10080, 1440, 60]`, Methode `popup`. **Ganztägig:** Google rechnet ab 00:00 des Tages → „1 Stunde vorher“ = 23:00 am Vorabend. Eigene Liste `calendar.all_day_reminders_minutes` (Standard gleich) | Google erlaubt max. 5 Overrides, je 0–40320 min. |
+| E-K7 | Analyse-Zeitpunkt | Zusammen mit Finance im **06:00-Batch** (eigene Requests), Review **09:00** direkt nach den Finance-Karten; `/analyze now` analysiert auch Termine sofort | Ein Ablauf, gleiche Kostenlogik, Batch-Rabatt. |
+| E-K8 | Nach dem Anlegen | Karte zeigt „✅ Im Kalender“ + Link; **„↩️ Rückgängig“ 24 h lang** (löscht das Google-Event) | Fehlbestätigungen korrigierbar, ohne Google-UI. |
+
+## 3. Voraussetzung: KI-Code teilen (Refactor, eigener Meilenstein)
+
+Heute gehört der Gemini-Code dem Finance-Modul (`modules/finance/analysis/`). Für `calendar`:
+
+- `client.py` (`LLMClient`, `GeminiClient`, Retry, `BatchInfo` …), `usage.py`, Preistabelle und die
+  Batch-Mechanik (`ai_batch_jobs`, Submit/Poll/Reconcile/Ingest/Fallback aus
+  `analysis/service.py`) nach **`src/stashbot/ai/`** verschieben.
+- Generischer `BatchRunner` mit einem **Adapter-Protokoll pro Modul**: `pending_items()`,
+  `build_request(item) -> LLMRequest`, `handle_result(item, json)`, `handle_failure(item, error)`,
+  `mark_submitted(...)`. Finance wird der erste Adapter; Verhalten unverändert (bestehende
+  ~350 Tests sind das Sicherheitsnetz).
+- Migration: `ai_batch_jobs.module TEXT NOT NULL DEFAULT 'finance'`; Keys mit Modul-Präfix
+  (`r42a1` Finance, `c17a1` Calendar). Ein Batch-Job pro Modul und Lauf (einfacher als gemischt).
+- `ai_usage.module` existiert schon → `calendar` eintragen; `/usage` und Statusseite nach Modul.
+- **Vault bleibt KI-frei:** bestehender Import-Test erweitern (`stashbot.ai` ist für
+  `modules/vault` und `web/vault` verboten).
+
+## 4. Modul `calendar`
+
+### 4.1 Dateien
+
+```
+src/stashbot/modules/calendar/
+  module.py      # CalendarModule: Tag "termin", /termin-Modus, Commands, Jobs, Callbacks "ci"/"cr"
+  schema.py      # Migrationen (stashbot.db)
+  models.py      # Pydantic: EventExtraction, EventDraft, EventPatch
+  repo.py        # SQL
+  intake.py      # Eingang speichern (data/calendar/inbox), Eingangs-Ack
+  prompt.py      # Systemprompt + JSON-Schema (Markierungen!)
+  adapter.py     # BatchRunner-Adapter
+  parse.py       # deterministische Datums-/Zeit-Eingaben (deutsch)
+  review.py      # Runden, Nummerierung, Karten, Aktionen
+  cards.py       # Texte + Keyboards
+  google.py      # Google Calendar REST über httpx + OAuth-Token-Refresh
+  sync.py        # Bestätigte Termine → Google (Queue, Retry, Idempotenz)
+  cli.py         # stashbot calendar auth|test|status
+```
+
+### 4.2 Schema (`stashbot.db`)
+
+```sql
+CREATE TABLE cal_inputs (                     -- ein Eingang (Foto/Album/PDF/Text)
+  id INTEGER PRIMARY KEY,
+  status TEXT NOT NULL CHECK (status IN
+    ('pending','batch_submitted','analyzed','analysis_failed','done','discarded')),
+  source TEXT NOT NULL DEFAULT 'telegram',     -- telegram|email
+  chat_id INTEGER, message_ids TEXT,           -- JSON
+  received_at TEXT NOT NULL, caption_text TEXT,
+  files TEXT,                                  -- JSON: [{path, mime, sha256}] unter data/calendar/inbox
+  batch_job_id INTEGER, batch_key TEXT, analysis_attempts INTEGER NOT NULL DEFAULT 0,
+  has_marks INTEGER, ai_warning TEXT, last_error TEXT, updated_at TEXT NOT NULL);
+
+CREATE TABLE cal_events (                     -- Entwürfe und Ergebnisse, n pro Eingang
+  id INTEGER PRIMARY KEY,
+  input_id INTEGER REFERENCES cal_inputs(id),
+  status TEXT NOT NULL CHECK (status IN
+    ('draft','confirmed','synced','sync_failed','deleted','undone')),
+  title TEXT,                                  -- NULL = „Titel fehlt“
+  date TEXT,                                   -- YYYY-MM-DD; NULL = „Datum fehlt“
+  start_time TEXT, end_time TEXT,              -- HH:MM; start NULL = ganztägig
+  end_date TEXT,                               -- mehrtägig (optional)
+  location TEXT, notes TEXT,
+  marked INTEGER NOT NULL DEFAULT 0, mark_kind TEXT,
+  confidence REAL, warning TEXT,
+  review_round_id INTEGER, review_number INTEGER,
+  google_event_id TEXT UNIQUE,                 -- vorab vergeben (Idempotenz)
+  google_link TEXT, sync_attempts INTEGER NOT NULL DEFAULT 0, last_sync_error TEXT,
+  confirmed_at TEXT, synced_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+
+CREATE TABLE cal_review_rounds (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL,
+  started_at TEXT NOT NULL, closed_at TEXT);
+```
+
+Dateien liegen nur bis zum Abschluss (`done`/`discarded`) in `data/calendar/inbox/` und werden dann
+gelöscht (kein Archiv). Backup (`deploy/backup.sh`) um `calendar/` erweitern.
+
+### 4.3 KI-Ausgabe (`EventExtraction`, Pydantic `extra='forbid'`)
+
+```python
+class ExtractedEvent(BaseModel):
+    title: str | None            # ≤ 80; None, wenn nur Datum/Zeit erkennbar
+    day: int | None; month: int | None; year: int | None   # Jahr None = nicht angegeben
+    relative: str | None         # z. B. "nächsten Dienstag" (Python löst auf, siehe unten)
+    start_time: str | None       # "HH:MM"
+    end_time: str | None
+    location: str | None         # ≤ 120
+    notes: str | None            # ≤ 300
+    marked: bool                 # umkreist / unterstrichen / Textmarker / abgehakt
+    mark_kind: Literal["circled","underlined","highlighted","checked","other"] | None
+    source_text: str             # ≤ 200, wörtlicher Ausschnitt (für die Karte)
+    confidence: float
+
+class EventExtraction(BaseModel):
+    events: list[ExtractedEvent] # ≤ 30
+    has_marks: bool              # irgendetwas im Dokument markiert?
+    warning: str | None
+```
+
+Prompt-Kern: „Gib alle erkennbaren Termine zurück und setze `marked` korrekt; erfinde keine
+Uhrzeit, keinen Titel und kein Jahr.“ **Die Filterung macht Python** (deterministisch, testbar):
+`has_marks and any(marked)` → nur markierte; sonst alle mit Warnung (E-K4). Caption des Users
+geht als Kontext mit (z. B. „#termin Zahnarzt“ → Titelvorschlag; ein Datum in der Caption gewinnt).
+
+Python-Nachbearbeitung: fehlendes Jahr → nächstes Vorkommen ab Eingangsdatum; relative Angaben
+gegen das Eingangsdatum (Zeitzone `storage.timezone`); Datum in der Vergangenheit oder > 2 Jahre
+→ Warnung; `end_time ≤ start_time` → Ende verwerfen + Warnung.
+
+### 4.4 Telegram-Ablauf
+
+- **Eingang:** kurzes Ack „📅 Für die Termin-Analyse vorgemerkt“ mit `🗑️ Verwerfen` (`ci:d:<id>`)
+  und `⚡ Jetzt analysieren` (`ci:now:<id>`). Originalnachricht bleibt (kein Vault).
+- **Review (09:00, nach Finance):** Kopf „📅 Termine (n)“, eine Karte pro Termin:
+  `#3 · Zahnarzt Dr. X · Di 12.03.2027 · 14:30–15:30 · 📍 Praxis …` plus Quelle/Warnung.
+  Buttons (`cr:<op>:<event_id>`, ≤ 64 Bytes über `core/messenger.cb`):
+  `✅ Übernehmen` · `✏️ Titel` · `📅 Datum` · `🕐 Uhrzeit` · `⏱ Ende` · `📍 Ort` ·
+  `🗑️ Löschen` · `🖼️ Quelle` · `➕ Termin ergänzen` (neuer Entwurf zum selben Eingang).
+  Fuß: `✅ Alle übernehmen` (zwei Taps, überspringt Karten mit fehlendem Titel/Datum und nennt sie).
+- **Eingaben** per ForceReply über `chat_state(await_input, module='calendar', action=…)`:
+  - Titel: Freitext ≤ 80.
+  - Datum (`parse.py`): `12.3.`, `12.03.2027`, `12.3.27`, `morgen`, `übermorgen`, `Di`,
+    `nächsten Dienstag`, `in 2 Wochen`.
+  - Uhrzeit: `14:30`, `14.30`, `14 Uhr`, `14`, `14:30-16:00`; **`ganztägig`**, `-` oder
+    `keine` → Ganztagstermin.
+  - Ende, Ort: analog. Ungültig → freundliche Fehlermeldung, Eingabe bleibt offen.
+- **Freitext-Korrektur:** Antwort auf eine Karte oder `#n …` → synchroner Gemini-Aufruf nur mit
+  Entwurf-JSON + Anweisung → validierter `EventPatch` (alle Felder optional, plus
+  `delete: bool`, `add: list[...]`), Python wendet an (wie Finance `correct()`). Reine
+  Datums-/Zeitangaben ohne KI über `parse.py`.
+- **Pflicht vor Bestätigung:** Titel und Datum. Fehlt etwas, öffnet `✅` zuerst die Eingabe
+  („Titel fehlt“), analog „Preis fehlt“ in Finance.
+- **Löschen:** `🗑️` → Status `deleted` (Rückfrage nicht nötig, „↩️“ bis Rundenende).
+- Alte offene Entwürfe wandern wie bei Finance in die nächste Runde (neu nummeriert).
+
+### 4.5 Google Calendar (`google.py`, `sync.py`)
+
+- **Ohne neue schwere Dependencies:** REST über `httpx` (schon vorhanden).
+  - Token-Refresh: `POST https://oauth2.googleapis.com/token` (refresh_token-Grant).
+  - Insert: `POST https://www.googleapis.com/calendar/v3/calendars/{calendarId}/events`.
+- **Idempotenz:** `google_event_id` wird vor dem ersten Versuch lokal vergeben (base32hex,
+  5–1024 Zeichen, z. B. `sb` + uuid-hex) und als Event-`id` mitgesendet. HTTP 409 „already
+  exists“ = Erfolg (Event per GET holen, Link speichern). So entstehen nach Retries/Neustart nie
+  Doppel-Termine.
+- **Event-Body:**
+  - zeitgebunden: `start.dateTime`/`end.dateTime` + `timeZone = storage.timezone`;
+  - ganztägig: `start.date`, `end.date` = **Folgetag** (exklusiv);
+  - `summary`, `location`, `description` (Notizen + „Erstellt von StashBot“, kein Bildinhalt),
+  - `reminders = {useDefault: false, overrides: [{method: popup, minutes: …}]}` (E-K6).
+- **Ablauf:** Bestätigen → `confirmed` (Commit) → sofortiger Sync-Versuch → `synced` + Karte
+  „✅ Im Kalender · Öffnen“ (Link). Fehler → `sync_failed`, Job `calendar.sync` alle 10 min mit
+  Backoff; nach 3 Fehlschlägen Telegram-Hinweis. `invalid_grant` → Hinweis „Google-Zugang
+  abgelaufen: `sudo stashbot-admin calendar auth`“, keine weiteren Versuche bis zur Neuanmeldung.
+- **Rückgängig (E-K8):** `DELETE …/events/{id}` → `undone`.
+- **Token-Ablage:** `data/calendar/google_token.json` (0600, Besitzer `stashbot`), enthält den
+  Refresh-Token → Secret: nie loggen, im Log-Filter registrieren, im Backup enthalten (README
+  erwähnen).
+
+### 4.6 Einrichtung (`stashbot calendar auth`)
+
+1. Google Cloud Console (gleiches Projekt wie Gemini möglich): Calendar API aktivieren,
+   OAuth-Zustimmungsbildschirm „Extern“, eigene Adresse als Nutzer, **veröffentlichen
+   („In Produktion“)** – Warnung „nicht verifizierte App“ beim eigenen Login ist ok.
+2. OAuth-Client vom Typ **Desktop-App** anlegen → `calendar.client_id` / `calendar.client_secret`.
+3. `sudo stashbot-admin calendar auth`: startet einen Loopback-Listener auf `127.0.0.1:<port>`,
+   gibt die Login-URL aus (PKCE). Den Link im Browser **auf dem Server** öffnen (Mint-Desktop)
+   oder per `ssh -L <port>:127.0.0.1:<port>` vom Laptop. Danach Token speichern, Testaufruf
+   `calendarList.get(calendar_id)`.
+4. `stashbot calendar test`: legt einen Termin „StashBot-Test“ an und löscht ihn wieder.
+
+Beim Umsetzen prüfen: aktuelle Google-Doku zu Loopback-Flow, erlaubten Scopes und
+Refresh-Token-Lebensdauer im Status „In Produktion“.
+
+### 4.7 Konfiguration
+
+```toml
+# Teil 1 (nur wenn genutzt)
+calendar.client_id = ""
+calendar.client_secret = ""        # SecretStr
+
+# Teil 2
+modules.enabled = ["vault", "finance", "calendar"]
+calendar.calendar_id = "primary"
+calendar.default_duration_minutes = 60
+calendar.reminders_minutes = [10080, 1440, 60]
+calendar.all_day_reminders_minutes = [10080, 1440, 60]
+calendar.mode_minutes = 10          # Dauer des /termin-Modus
+```
+
+Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbunden: ja/nein“.
+
+## 5. Harte Regeln (AGENTS.md ergänzen)
+
+- Kein Google-Calendar-Schreibzugriff ohne Bestätigung des Users im Telegram-Review.
+- Termin-Inhalte (Titel, Orte, Bilder) nie im Log; Log nur IDs.
+- `calendar` importiert nichts aus `modules/vault`; Vault importiert nichts aus `calendar`/`ai`.
+- `callback_data` ≤ 64 Bytes (Präfixe `ci:`, `cr:`), Access-Check zuerst (bestehender `gate`).
+
+## 6. Meilensteine
+
+- [ ] **K0 – Freigabe** der Entscheidungen E-K1 bis E-K8 durch den User.
+- [ ] **K1 – KI-Refactor:** `stashbot/ai/` + `BatchRunner` + Finance-Adapter, Migration
+  `ai_batch_jobs.module`; alle bestehenden Tests grün, keine Verhaltensänderung.
+- [ ] **K2 – Modul-Gerüst & Eingang:** Schema, `#termin` + `/termin`-Modus, Inbox-Ablage, Ack,
+  Verwerfen, Routing-Tests (Tag schlägt Fallback, `#private` schlägt `#termin`).
+- [ ] **K3 – Analyse:** Prompt + Schema, Adapter, Markierungs-Filter, Jahr/relativ-Auflösung,
+  `/analyze now` inkl. Termine, Kosten in `ai_usage`. Tests mit Fake-LLM (markiert/unmarkiert/
+  gemischt, nur Datum, kaputtes JSON).
+- [ ] **K4 – Review in Telegram:** Runden, Karten, alle Buttons, ForceReply-Eingaben, `parse.py`
+  (Tabelle mit ≥ 40 Fällen), Freitext-Patch, Ergänzen, Löschen, „Alle übernehmen“.
+- [ ] **K5 – Google-Sync:** OAuth-CLI, Token-Refresh, Insert mit fester ID, 409-Handling,
+  Erinnerungen, Ganztag, Retry-Job, Rückgängig. Tests mit `httpx.MockTransport` (offline).
+- [ ] **K6 – Betrieb & Doku:** Backup um `calendar/`, README (Einrichtung Google, Nutzung,
+  Beispiele, Grenzen), PLAN.md-Abschnitt, Statusseite/`/usage` nach Modul.
+- [ ] **K7 – Probe am Server:** Foto mit drei Terminen, einer umkreist → nur einer im Review →
+  Titel ergänzen, Uhrzeit leer lassen → Ganztag in Google mit drei Erinnerungen.
+
+## 7. Quellen (Stand 2026-12-10, beim Umsetzen erneut prüfen)
+
+- Erinnerungen sind pro authentifiziertem Nutzer privat:
+  https://developers.google.com/workspace/calendar/api/concepts/reminders
+- Scopes (`calendar.events.owned`, `calendar.app.created`):
+  https://developers.google.com/workspace/calendar/api/auth
+- Events-Referenz (Feld `id`, `reminders.overrides`):
+  https://developers.google.com/workspace/calendar/v3/reference/events
+- Refresh-Token-Ablauf nach 7 Tagen im Status „Testing“ (Forenaussagen von Google-Beratern):
+  https://groups.google.com/g/adwords-api/c/Z_kihrf6VCE

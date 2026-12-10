@@ -1,0 +1,177 @@
+# Plan: E-Mail-Eingang (IMAP) für Belege
+
+> **Übergabe an eine neue Session.** Lies zuerst `AGENTS.md` (harte Regeln) und `PLAN.md`
+> (Architektur, v1 ist fertig und produktiv). Dieser Plan ergänzt v1 um einen zweiten
+> Eingangskanal. Status: **Entwurf, Entscheidungen E-M1 bis E-M6 vom User noch freizugeben.**
+> Arbeite in den Meilensteinen unten; nach jedem: Gates grün, Commit, Push, Checkbox abhaken.
+
+## 1. Ziel
+
+Der User leitet Rechnungen, Bestellbestätigungen usw. an eine **eigene E-Mail-Adresse** weiter.
+StashBot holt sie per IMAP ab und behandelt sie **genau wie einen Beleg aus Telegram**:
+Eingangskarte in Telegram (Typ/Kategorie wählbar), Gemini-Batch um 06:00, Review um 09:00,
+Buchung erst nach Bestätigung. Es kommt keine neue Analyse- oder Review-Logik hinzu.
+
+Nicht-Ziele: kein Versand von E-Mails (kein SMTP, keine Auto-Replies), kein Vault per E-Mail,
+kein Zugriff auf das Haupt-Postfach des Users.
+
+## 2. Entscheidungen (Empfehlung, vom User freizugeben)
+
+| # | Frage | Empfehlung | Begründung |
+|---|---|---|---|
+| E-M1 | Welches Postfach? | **Eigenes, neues Postfach nur für StashBot** (z. B. neues Gmail-Konto oder mailbox.org/Posteo/GMX) mit IMAP + **App-Passwort** | Der Bot bekommt Vollzugriff auf das Postfach; das darf nie das Haupt-Postfach sein. Gmail-App-Passwörter funktionieren für private Konten (2FA nötig), nicht für Workspace-Konten. |
+| E-M2 | Wer darf einliefern? | **Absender-Allowlist** (`email.allowed_senders`) **plus** Prüfung von `Authentication-Results` (DMARC bzw. DKIM `pass`) des eigenen Mail-Providers | Ein `From:` ist trivial fälschbar. Nur die Authentifizierung durch den empfangenden Server beweist die Herkunft. |
+| E-M3 | Routing | Standard → `finance`. `#termin` in Betreff/erster Zeile → `calendar` (erst wenn das Modul existiert, siehe `docs/plans/calendar.md`). `#private` → **abgelehnt** (nicht verarbeitet, Telegram-Hinweis) | AGENTS-Regel 1: Vault-Eingänge dürfen nie in einem anderen Modul landen. E-Mail ist kein privater Kanal, darum kein Vault per Mail. |
+| E-M4 | Was passiert mit der Mail danach? | In Ordner `StashBot/Verarbeitet` verschieben (abgelehnte nach `StashBot/Abgelehnt`), nach `email.delete_after_days = 30` löschen | Der Beleg liegt lokal; die Mail auf fremdem Server soll nicht ewig liegen. |
+| E-M5 | Mehrere Anhänge | **Ein Beleg pro relevantem Anhang** (wie Album-Fotos in v1); Mail ohne brauchbaren Anhang → **Text-Beleg aus dem Mail-Text** | Nutzt den bestehenden Finance-Ablauf unverändert. Duplikate fängt die vorhandene SHA-256-Warnung ab. |
+| E-M6 | Abruf | Polling alle `email.poll_minutes = 5` im Bot-Prozess (kein IMAP IDLE) | Einfach, robust, übersteht Neustarts. 5 Minuten Verzögerung sind für Belege egal. |
+
+## 3. Architektur
+
+```
+IMAP (993, TLS) ──poll──▶ sources/email/poller.py ──▶ parse (email.policy.default)
+                               │                         │
+                               │ Message-ID schon da? ──▶ überspringen (idempotent)
+                               ▼                         ▼
+                        email_messages (SQLite)    Absender + Authentication-Results prüfen
+                                                         │ ok
+                                                         ▼
+                                     IntakeItem(source="email", chat_id=<Owner>, message_ids=())
+                                                         │
+                                                  IntakeRouter / Dispatcher  (unverändert)
+                                                         ▼
+                                              finance.handle_intake (minimal angepasst)
+```
+
+- **Neu:** `src/stashbot/sources/email/` mit `poller.py` (IMAP-Zugriff, stdlib `imaplib` über
+  `asyncio.to_thread`, keine neue Dependency), `parse.py` (MIME → Anhänge + Text),
+  `auth.py` (Absender-/DMARC-Prüfung), `attachment.py` (`EmailAttachment` erfüllt das
+  `Attachment`-Protokoll aus `core/intake.py`; `fetch()` liefert die Bytes aus dem RAM).
+- **Ziel-Chat:** Mails haben keinen Chat. Karten gehen an `telegram.allowed_chat_ids[0]` (Owner);
+  bei mehreren Chats ist das konfigurierbar (`email.notify_chat_id`).
+- **Job:** `email.poll` als `JobSpec` (Intervall, `first` ≥ 30 s – nie `first=0`, AGENTS §3).
+  Der Poll läuft im Bot-Prozess, weil dort Messenger, Dispatcher und JobQueue leben.
+- **Anpassungen bestehender Stellen** (`message_ids` ist bei Mails leer):
+  - `modules/finance/module.py:167,180,188,192,447` und `review_flow.py:445,516,520,525` greifen
+    auf `item.message_ids[0]` zu → auf „kein Reply-To“ umstellen (Helper z. B.
+    `item.reply_target` → `int | None`). `Messenger.send_text(reply_to=None)` funktioniert bereits.
+  - Eingangskarte zeigt bei Mails `📧 <Betreff gekürzt> · <Absender>` statt Bezug auf eine Nachricht.
+  - `receipts.source = 'email'` und `transactions.source = 'email'` sind im Schema schon erlaubt.
+  - `IntakeItem.extra` trägt `subject`, `from`, `message_id` (nur für Anzeige; nie Routing außer Tags).
+
+### 3.1 MIME-Verarbeitung (`parse.py`)
+
+- `email.message_from_bytes(raw, policy=email.policy.default)`; Mail-Größe > `email.max_mail_mb`
+  (Standard 25) → ablehnen mit Hinweis.
+- **Relevante Anhänge:** `application/pdf`, `image/jpeg|png|webp|heic`. Typ über den **Inhalt**
+  prüfen (vorhandene Erkennung in `core/mime.py` wiederverwenden), nicht über Endung/Header.
+- **Ignorieren:** Inline-Bilder mit `Content-ID`, die im HTML referenziert sind (Logos), Bilder
+  < 30 KB, `.ics`, `.vcf`, `.p7s`/`smime`, `winmail.dat`. Archive (`zip` usw.) → Hinweis
+  „nicht unterstützt“, nicht entpacken.
+- **Weitergeleitete Mails:** `message/rfc822`-Teile rekursiv durchsuchen (Outlook leitet so weiter);
+  Gmail-Inline-Weiterleitung ist normaler Text.
+- **Text:** `text/plain` bevorzugen, sonst HTML → Text mit `html.parser` (Skripte/Styles
+  verwerfen, keine Links öffnen, keine Remote-Bilder laden). Auf 20 000 Zeichen kürzen.
+  - Mit Anhängen: Betreff + die ersten 2 000 Zeichen des Texts gehen als `caption` an jeden Beleg
+    (Kontext für Gemini: Händler, Bestellnummer).
+  - Ohne Anhang: ein Text-Beleg (`kind='text'`) mit Betreff + Text.
+- **Prompt-Injection:** Mail-Inhalt ist nicht vertrauenswürdig. Das bestehende JSON-Schema und das
+  Review sind die Schutzschicht; Mail-Text nie als Anweisung an den Bot interpretieren
+  (Tags nur aus Betreff/erster Zeile, und nur `#termin`/`#private`).
+
+### 3.2 Absenderprüfung (`auth.py`, E-M2)
+
+1. `From:`-Adresse (normalisiert, lowercase) ∈ `email.allowed_senders`, sonst ablehnen.
+2. Oberster `Authentication-Results`-Header, dessen authserv-id ==
+   `email.trusted_authserv_id` (z. B. `mx.google.com`); andere/tiefer liegende Header ignorieren
+   (fälschbar). Verlangt: `dmarc=pass` **oder** `dkim=pass` mit `header.d` passend zur
+   Absender-Domain. Abschaltbar nur per `email.require_auth = false` (Warnung in `check-config`).
+3. Abgelehnte Mails: Ordner `StashBot/Abgelehnt`, **eine** Telegram-Meldung ohne Inhalt
+   („📧 Mail von <Adresse> abgelehnt: Absender nicht erlaubt / Authentifizierung fehlt“).
+   Absender-Adresse ist ok im Chat, **nicht im Log** (Log: nur interne ID + Grund).
+
+### 3.3 Zustand und Idempotenz (AGENTS-Regel 10)
+
+Neue Migration im Core (oder eigenes Mini-Modul `email` ohne Routing):
+
+```sql
+CREATE TABLE email_messages (
+  id INTEGER PRIMARY KEY,
+  message_id TEXT NOT NULL UNIQUE,          -- Message-ID-Header (Fallback: sha256 der Rohmail)
+  uidvalidity INTEGER NOT NULL, uid INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('processing','done','rejected','failed')),
+  reason TEXT,                               -- nur Codes, kein Inhalt
+  receipt_ids TEXT,                          -- JSON-Liste
+  received_at TEXT NOT NULL, processed_at TEXT, moved_at TEXT);
+```
+
+Ablauf pro Mail: `INSERT processing` → Intake → `done` → IMAP `MOVE` (Fallback `COPY` +
+`\Deleted` + `EXPUNGE`) → `moved_at`. Abbruch dazwischen: Beim nächsten Poll erkennt die
+`message_id` den Stand; ist `done` aber nicht verschoben, nur verschieben (kein zweiter Beleg).
+`processing` älter als 1 h → `failed` + Hinweis.
+
+### 3.4 Konfiguration (Teil 1 bzw. Teil 2 der `config.toml`)
+
+```toml
+# Teil 1 (nur wenn genutzt)
+email.username = ""            # Postfach-Adresse
+email.password = ""            # App-Passwort (SecretStr, Log-Filter registrieren!)
+email.allowed_senders = []     # deine Adresse(n), von denen du weiterleitest
+
+# Teil 2
+email.enabled = false
+email.imap_host = "imap.gmail.com"
+email.imap_port = 993
+email.folder = "INBOX"
+email.processed_folder = "StashBot/Verarbeitet"
+email.rejected_folder = "StashBot/Abgelehnt"
+email.trusted_authserv_id = "mx.google.com"
+email.require_auth = true
+email.poll_minutes = 5
+email.delete_after_days = 30
+email.max_mail_mb = 25
+email.notify_chat_id = 0       # 0 = erste allowed_chat_id
+```
+
+`check-config` zeigt den E-Mail-Status; `secret_values()` um `email.password` erweitern.
+
+### 3.5 CLI und Betrieb
+
+- `stashbot email test`: Login, Ordner anlegen (falls fehlend), Anzahl ungelesener Mails, keine
+  Verarbeitung. Über `sudo stashbot-admin email test` auf dem Server.
+- Bot-Unit braucht ausgehend Port 993 – heute schon erlaubt (kein `IPAddressDeny`); prüfen.
+- Wartung (03:30): Mails in `processed_folder` älter als `delete_after_days` löschen;
+  `email_messages`-Zeilen > 180 Tage entfernen.
+- Fehler beim Login (falsches App-Passwort): einmal pro 6 h Telegram-Hinweis, nicht pro Poll.
+
+## 4. Meilensteine
+
+- [ ] **EM1 – Parser & Auth (offline):** `parse.py`, `auth.py`, `EmailAttachment`, Fixtures
+  (`tests/fixtures/email/*.eml`): Gmail-Weiterleitung, Outlook-`message/rfc822`, HTML-only,
+  Logo-Inline-Bild, PDF + AGB-PDF, Zip, gefälschter Absender (`dkim=fail`), zweiter gefälschter
+  `Authentication-Results`-Header unterhalb des echten, Umlaute in Betreff/Dateinamen (RFC 2047/2231).
+- [ ] **EM2 – Finance ohne Telegram-Nachricht:** `message_ids=()`-Pfade in finance absichern,
+  Eingangskarte für Mails, Tests für Text- und Datei-Belege aus Mails.
+- [ ] **EM3 – Poller & Zustand:** `email_messages`-Migration, IMAP-Client hinter einem Protokoll
+  (`MailboxClient`) mit Fake im Test, Move/Fallback, Idempotenz nach Absturz, Routing
+  `#private` → abgelehnt, `#termin` → nur wenn `calendar` aktiv, sonst Finance + Hinweis.
+- [ ] **EM4 – Config, CLI, Doku:** Settings + Validierung, `check-config`, `email test`,
+  README-Abschnitt „E-Mail-Eingang“ (Postfach anlegen, 2FA + App-Passwort, IMAP aktivieren,
+  `allowed_senders`, Weiterleitungsregel im Haupt-Postfach optional), PLAN.md §2/§3 ergänzen,
+  AGENTS.md Regel ergänzen („Mails nie an den Vault, nie Mails senden“).
+- [ ] **EM5 – Probe am Server:** Testmail weiterleiten → Karte → `/analyze now` → Review → Buchung;
+  gefälschte Mail (anderer Absender) → abgelehnt.
+
+## 5. Tests (zusätzlich zu den Fixtures)
+
+- Kein Mail-Inhalt, Betreff oder Absender im Log (Log-Capture, wie beim Vault).
+- Doppelte Zustellung derselben Mail → genau ein Beleg.
+- Mail > Limit, Mail ohne relevanten Inhalt, Anhang mit falscher Endung (PDF als `.jpg`).
+- `#private` im Betreff → kein Finance-Eintrag, kein Vault-Eintrag, Mail in `Abgelehnt`.
+- Alle Tests offline (AGENTS §5.3); IMAP nur über den Fake.
+
+## 6. Offene Punkte zur Prüfung beim Umsetzen
+
+- Gmail: App-Passwort-Verfügbarkeit für das konkrete Konto prüfen; IMAP-Ordner heißen dort Labels
+  (`MOVE` funktioniert, „Löschen“ = in `[Gmail]/Trash` verschieben).
+- `trusted_authserv_id` des gewählten Providers aus einer echten Mail ablesen und in die README.
