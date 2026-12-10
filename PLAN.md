@@ -951,6 +951,6 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
   Anleitung für `tailscale serve`, README (Einrichtung, BotFather, Gemini Paid Tier, Backup und
   Restore, Grenzen des Vaults), Probe-Installation auf dem Server.
 
-**Später (nur vorbereitet):** IMAP-Quelle (Plan: `docs/plans/email-intake.md`), Modul `calendar` (`#termin` → Google Calendar, Plan: `docs/plans/calendar.md`),
+**Später (nur vorbereitet):** Modus-Auswahl statt Finance-Fallback (Plan: `docs/plans/mode-picker.md`, zuerst), IMAP-Quelle (Plan: `docs/plans/email-intake.md`), Modul `calendar` (`#termin` → Google Calendar, Plan: `docs/plans/calendar.md`),
 `notes` und `bookmarks`, wiederkehrende Buchungen (`recurring_rules` → `projected`), Konten und
 Umbuchungen, Bank-Import (CSV/CAMT), EZB-Kurse, Album als ein Beleg mit mehreren Seiten.

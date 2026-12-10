@@ -2,7 +2,8 @@
 
 > **Übergabe an eine neue Session.** Lies zuerst `AGENTS.md` (harte Regeln) und `PLAN.md`
 > (Architektur, v1 ist fertig und produktiv). Dieser Plan ergänzt v1 um einen zweiten
-> Eingangskanal. Status: **Entwurf, Entscheidungen E-M1 bis E-M6 vom User noch freizugeben.**
+> Eingangskanal. Status: **freigegeben (2026-12-10), außer E-M1 (Postfach) – Bestätigung des Users steht aus.**
+> **Voraussetzung:** `docs/plans/mode-picker.md` (Modus-Auswahl, Finance kein Fallback) ist umgesetzt.
 > Arbeite in den Meilensteinen unten; nach jedem: Gates grün, Commit, Push, Checkbox abhaken.
 
 ## 1. Ziel
@@ -12,16 +13,21 @@ StashBot holt sie per IMAP ab und behandelt sie **genau wie einen Beleg aus Tele
 Eingangskarte in Telegram (Typ/Kategorie wählbar), Gemini-Batch um 06:00, Review um 09:00,
 Buchung erst nach Bestätigung. Es kommt keine neue Analyse- oder Review-Logik hinzu.
 
+**Begriff „eigenes Postfach“:** StashBot bekommt **eine eigene E-Mail-Adresse** (neues,
+separates Konto, z. B. ein neues Gmail-Konto). Der User leitet Rechnungen aus seinem normalen
+Postfach dorthin weiter (von Hand oder per Weiterleitungsregel). StashBot liest **nur dieses
+Bot-Postfach**, nie das Haupt-Postfach des Users.
+
 Nicht-Ziele: kein Versand von E-Mails (kein SMTP, keine Auto-Replies), kein Vault per E-Mail,
 kein Zugriff auf das Haupt-Postfach des Users.
 
-## 2. Entscheidungen (Empfehlung, vom User freizugeben)
+## 2. Entscheidungen (freigegeben 2026-12-10)
 
 | # | Frage | Empfehlung | Begründung |
 |---|---|---|---|
 | E-M1 | Welches Postfach? | **Eigenes, neues Postfach nur für StashBot** (z. B. neues Gmail-Konto oder mailbox.org/Posteo/GMX) mit IMAP + **App-Passwort** | Der Bot bekommt Vollzugriff auf das Postfach; das darf nie das Haupt-Postfach sein. Gmail-App-Passwörter funktionieren für private Konten (2FA nötig), nicht für Workspace-Konten. |
 | E-M2 | Wer darf einliefern? | **Absender-Allowlist** (`email.allowed_senders`) **plus** Prüfung von `Authentication-Results` (DMARC bzw. DKIM `pass`) des eigenen Mail-Providers | Ein `From:` ist trivial fälschbar. Nur die Authentifizierung durch den empfangenden Server beweist die Herkunft. |
-| E-M3 | Routing | Standard → `finance`. `#termin` in Betreff/erster Zeile → `calendar` (erst wenn das Modul existiert, siehe `docs/plans/calendar.md`). `#private` → **abgelehnt** (nicht verarbeitet, Telegram-Hinweis) | AGENTS-Regel 1: Vault-Eingänge dürfen nie in einem anderen Modul landen. E-Mail ist kein privater Kanal, darum kein Vault per Mail. |
+| E-M3 | Routing | Jede Mail erzeugt in Telegram die **Modus-Auswahl** (`📧 <Betreff> – wohin damit?`, Buttons Finanzen/Termin, **ohne Vault**). Abkürzungen: `#beleg` bzw. `#termin` in Betreff/erster Zeile. `#private` → **abgelehnt** (nicht verarbeitet, Telegram-Hinweis) | Vorgabe des Users: Finance ist kein Fallback. AGENTS-Regel 1: Vault-Eingänge dürfen nie in einem anderen Modul landen; E-Mail ist kein privater Kanal, darum kein Vault per Mail. |
 | E-M4 | Was passiert mit der Mail danach? | In Ordner `StashBot/Verarbeitet` verschieben (abgelehnte nach `StashBot/Abgelehnt`), nach `email.delete_after_days = 30` löschen | Der Beleg liegt lokal; die Mail auf fremdem Server soll nicht ewig liegen. |
 | E-M5 | Mehrere Anhänge | **Ein Beleg pro relevantem Anhang** (wie Album-Fotos in v1); Mail ohne brauchbaren Anhang → **Text-Beleg aus dem Mail-Text** | Nutzt den bestehenden Finance-Ablauf unverändert. Duplikate fängt die vorhandene SHA-256-Warnung ab. |
 | E-M6 | Abruf | Polling alle `email.poll_minutes = 5` im Bot-Prozess (kein IMAP IDLE) | Einfach, robust, übersteht Neustarts. 5 Minuten Verzögerung sind für Belege egal. |
@@ -38,9 +44,11 @@ IMAP (993, TLS) ──poll──▶ sources/email/poller.py ──▶ parse (ema
                                                          ▼
                                      IntakeItem(source="email", chat_id=<Owner>, message_ids=())
                                                          │
-                                                  IntakeRouter / Dispatcher  (unverändert)
+                                                  IntakeRouter / Dispatcher
                                                          ▼
-                                              finance.handle_intake (minimal angepasst)
+                                   Modus-Auswahl in Telegram (ohne Vault-Button)
+                                                         ▼
+                                   finance / calendar .handle_intake (minimal angepasst)
 ```
 
 - **Neu:** `src/stashbot/sources/email/` mit `poller.py` (IMAP-Zugriff, stdlib `imaplib` über
@@ -153,8 +161,11 @@ email.notify_chat_id = 0       # 0 = erste allowed_chat_id
 - [ ] **EM2 – Finance ohne Telegram-Nachricht:** `message_ids=()`-Pfade in finance absichern,
   Eingangskarte für Mails, Tests für Text- und Datei-Belege aus Mails.
 - [ ] **EM3 – Poller & Zustand:** `email_messages`-Migration, IMAP-Client hinter einem Protokoll
-  (`MailboxClient`) mit Fake im Test, Move/Fallback, Idempotenz nach Absturz, Routing
-  `#private` → abgelehnt, `#termin` → nur wenn `calendar` aktiv, sonst Finance + Hinweis.
+  (`MailboxClient`) mit Fake im Test, Move/Fallback, Idempotenz nach Absturz. Routing:
+  Modus-Auswahl ohne Vault-Button; `#private` → abgelehnt; `#termin` nur wenn `calendar` aktiv,
+  sonst Auswahl. Mail-Anhänge (`EmailAttachment`) müssen sich für `intake_pending` serialisieren
+  lassen: Rohmail bis zur Auswahl in `data/email/pending/<id>.eml` (0600) ablegen und danach löschen,
+  da IMAP-UIDs sich durch das Verschieben ändern.
 - [ ] **EM4 – Config, CLI, Doku:** Settings + Validierung, `check-config`, `email test`,
   README-Abschnitt „E-Mail-Eingang“ (Postfach anlegen, 2FA + App-Passwort, IMAP aktivieren,
   `allowed_senders`, Weiterleitungsregel im Haupt-Postfach optional), PLAN.md §2/§3 ergänzen,
