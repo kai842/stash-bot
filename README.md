@@ -269,7 +269,8 @@ Nach 5 Fehlversuchen ist der Login 15 Minuten gesperrt.
 
 Die Wahl ist endgültig: Ein zweiter Tipp bewirkt nichts. Einen falsch zugeordneten Beleg
 verwirfst du in seiner Karte (🗑️). Auswahl-Karten verfallen nicht; auch nach einem Neustart
-kannst du noch wählen. `#private` hat keine Sonderbedeutung mehr: Sensibles nur im
+kannst du noch wählen. Kurz nach dem 09:00-Review erinnert der Bot an Eingänge, die noch auf
+deine Auswahl warten (als Antwort auf die älteste Karte). `#private` hat keine Sonderbedeutung mehr: Sensibles nur im
 Private-Modus schicken.
 
 Weitere Befehle: `/review` (Review jetzt), `/analyze now` (Belege sofort analysieren, zum

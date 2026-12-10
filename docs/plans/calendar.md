@@ -231,7 +231,7 @@ Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbund
 ## 6. Meilensteine
 
 - [x] **K0 – Freigabe** der Entscheidungen E-K1 bis E-K8 durch den User (2026-12-10).
-- [ ] **Vorher:** `docs/plans/mode-picker.md` komplett umgesetzt.
+- [x] **Vorher:** `docs/plans/mode-picker.md` komplett umgesetzt (2026-12-10).
 - [ ] **K1 – KI-Refactor:** `stashbot/ai/` + `BatchRunner` + Finance-Adapter, Migration
   `ai_batch_jobs.module`; alle bestehenden Tests grün, keine Verhaltensänderung.
 - [ ] **K2 – Modul-Gerüst & Eingang:** Schema, `📅 Termin` in der Modus-Auswahl (`pickable`),

@@ -206,7 +206,9 @@ Finance-Fallback mehr.** Die erste passende Regel gewinnt:
    zeigt nur Art und Anzahl und bietet die Module mit `pickable = True` an (Finanzen, später
    Termin; **nie den Vault**) plus `🗑️ Verwerfen`. Callbacks `in:m:<id>:<modul>` / `in:d:<id>`
    sind idempotent. Nach der Wahl wird `item_json` geleert (`secure_delete`, WAL-Checkpoint),
-   das Modul bekommt den Eingang genau einmal und macht die Karte zu seiner eigenen.
+   das Modul bekommt den Eingang genau einmal und macht die Karte zu seiner eigenen. Offene
+   Auswahlen verfallen nicht; der Core-Job `core.pending_reminder` (täglich 1 min nach
+   `finance.review_time`, mit Nachholen) erinnert daran.
 
 Wirft ein Modul eine Exception, meldet der Dispatcher den Fehler im Chat, leitet aber **nie**
 an ein anderes Modul weiter.

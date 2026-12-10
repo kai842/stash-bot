@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import logging
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 
 from stashbot.clock import to_iso
 from stashbot.core.intake import IntakeItem
@@ -36,6 +36,8 @@ AUTH_ATTEMPT_RETENTION = timedelta(days=30)
 PICKER_PREFIX = "in"
 PICK_DONE = "Schon erledigt."
 PICK_DISCARDED = "Verworfen – deine Nachricht bleibt im Chat."
+# Runs just after the daily review so that the hint appears below the review cards.
+PENDING_REMINDER_DELAY = timedelta(minutes=1)
 
 
 class DuplicateRegistrationError(ValueError):
@@ -90,6 +92,12 @@ class Dispatcher:
             ),
             JobSpec("core.expire_states", self._expire_states, every=STATE_EXPIRY_INTERVAL),
             JobSpec("core.prune", self._prune, every=timedelta(hours=6)),
+            JobSpec(
+                "core.pending_reminder",
+                self.remind_pending,
+                daily_at=_after(self.ctx.settings.finance.review_time, PENDING_REMINDER_DELAY),
+                catch_up=True,
+            ),
         ]
         return core + [job for module in self.modules for job in module.jobs()]
 
@@ -207,6 +215,24 @@ class Dispatcher:
             await self.ctx.deletions.schedule(chat_id, pending.card_message_id, timedelta(0))
         return True
 
+    async def remind_pending(self) -> None:
+        """Daily hint: items still waiting for a choice (nothing expires silently)."""
+        by_chat: dict[int, list[int | None]] = {}
+        for pending in await self.pending.open_items():
+            by_chat.setdefault(pending.chat_id, []).append(pending.card_message_id)
+        for chat_id, cards in by_chat.items():
+            n = len(cards)
+            text = (
+                "📥 1 Eingang wartet noch auf deine Auswahl („wohin damit?“)."
+                if n == 1
+                else f"📥 {n} Eingänge warten noch auf deine Auswahl („wohin damit?“)."
+            )
+            oldest = next((c for c in cards if c is not None), None)
+            try:
+                await self.ctx.messenger.send_text(chat_id, text, reply_to=oldest)
+            except Exception:
+                log.exception("Hinweis auf offene Auswahlen fehlgeschlagen")
+
     async def _safe_edit(self, chat_id: int, message_id: int, text: str) -> None:
         try:
             await self.ctx.messenger.edit_text(chat_id, message_id, text)
@@ -302,3 +328,7 @@ class Dispatcher:
         await self.ctx.db.execute(
             "DELETE FROM auth_attempts WHERE at < ?", (to_iso(now - AUTH_ATTEMPT_RETENTION),)
         )
+
+
+def _after(moment: time, delta: timedelta) -> time:
+    return (datetime.combine(date(2000, 1, 1), moment) + delta).time()

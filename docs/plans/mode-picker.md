@@ -153,7 +153,15 @@ Modus-Auswahl hat nie einen Vault-Button.“
     („Schon erledigt.“ bzw. „Unbekannte Aktion.“), keine Wirkung.
   - Ein Eingang aus der Auswahl ist für Finance immer ein neuer Beleg (keine Korrektur-Erkennung).
   - Private-Modus greift nur für `source == "telegram"` (Vorbereitung E-Mail).
-- [ ] **MP3 – Hinweise & Doku:** offene Auswahlen im 09:00-Review, README/PLAN/AGENTS.
+- [x] **MP3 – Hinweise & Doku:** offene Auswahlen im 09:00-Review, README/PLAN/AGENTS.
+  - Umsetzung: kein Teil des Finance-Reviews, sondern Core-Job `core.pending_reminder`
+    (Auswahl gehört dem Core; funktioniert auch ohne Finance und später mit Termin). Läuft
+    täglich 1 min nach `finance.review_time`, damit er unter den Review-Karten steht, holt
+    verpasste Läufe nach. Pro Chat eine Nachricht „📥 n Eingänge warten noch auf deine
+    Auswahl“ als Antwort auf die älteste offene Karte (Bots können in Privatchats nicht auf
+    Nachrichten verlinken). Kein Inhalt im Text.
+  - README, PLAN.md (§1–§4, §12) und AGENTS.md (Regeln 11, 12, Präfix `in:`) im Aufräum-Commit
+    `f4fe218` aktualisiert.
 
 ## 5. Tests
 

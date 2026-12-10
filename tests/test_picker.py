@@ -353,3 +353,34 @@ async def test_discarded_caption_leaves_no_trace(
     for needle in (b"Arztbrief", b"Geheim", b"SECRET-CONTENT".hex().encode()):
         assert needle not in on_disk
     assert "Geheim" not in caplog.text and "Arztbrief" not in caplog.text
+
+
+async def test_daily_reminder_for_open_choices(core_db: Database, clock: FrozenClock) -> None:
+    finance, vault = _modules()
+    dispatcher, harness = await _dispatcher(core_db, clock, vault, finance)
+    (job,) = [j for j in dispatcher.jobs() if j.name == "core.pending_reminder"]
+    assert job.daily_at is not None and job.daily_at.isoformat() == "09:01:00" and job.catch_up
+
+    await job.run()  # nothing open: no message
+    assert harness.messenger.sent == []
+
+    await dispatcher.handle_item(make_item("a", message_id=10))
+    await dispatcher.handle_item(make_item("b", message_id=11))
+    await dispatcher.handle_item(make_item("c", chat_id=2, message_id=12))
+    first, second, other = await dispatcher.pending.open_items()
+    assert await dispatcher.discard_pending(1, second.id)
+    harness.messenger.sent.clear()
+
+    await job.run()
+    hints = {m.chat_id: m for m in harness.messenger.sent}
+    assert hints[1].text == "📥 1 Eingang wartet noch auf deine Auswahl („wohin damit?“)."
+    assert hints[1].reply_to == first.card_message_id
+    assert hints[2].reply_to == other.card_message_id
+
+    await dispatcher.handle_item(make_item("Geheimtext-XY", message_id=13))
+    harness.messenger.sent.clear()
+    await job.run()
+    assert [m.text for m in harness.messenger.sent if m.chat_id == 1] == [
+        "📥 2 Eingänge warten noch auf deine Auswahl („wohin damit?“)."
+    ]
+    assert not any("Geheimtext" in t for t in harness.messenger.texts)  # never any content
