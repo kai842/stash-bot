@@ -110,12 +110,16 @@ stash-bot/
 │   │   │   │   └── correction.py # Freitext-Korrektur → ReceiptPatch
 │   │   │   ├── files.py        # Inbox → Archiv YYYY/MM, Löschen, Waisen-Bereinigung
 │   │   │   └── ledger.py       # Buchen, Dateiaktion, Wartung
-│   │   └── calendar/           # docs/plans/calendar.md (im Aufbau, K2: Eingang)
+│   │   └── calendar/           # docs/plans/calendar.md (im Aufbau: Eingang, Analyse)
 │   │       ├── module.py       # CalendarModule: 📅 Termin in der Modus-Auswahl, Karte (ci:)
 │   │       ├── schema.py       # Migrationen (cal_inputs, cal_events, cal_review_rounds)
-│   │       ├── models.py  repo.py   # CalInput, Status-Übergänge, SQL
+│   │       ├── models.py  repo.py   # CalInput/CalEvent, KI-Ausgabe (Pydantic), SQL
 │   │       ├── intake.py       # Dateien unter data/calendar/inbox (bis Abschluss)
-│   │       └── cards.py        # Texte und Keyboard der Eingangskarte
+│   │       ├── prompt.py       # Systemprompt + JSON-Schema (alle Termine, Markierungen)
+│   │       ├── adapter.py      # BatchAdapter (Keys c<id>a<n>), Entwürfe + Status in 1 Transaktion
+│   │       ├── resolve.py      # Markierungs-Filter, Jahr/relative Daten, Warnungen
+│   │       ├── parse.py        # deutsche Datums-/Zeitangaben („12.3.“, „nächsten Dienstag“)
+│   │       └── cards.py        # Texte und Keyboard der Eingangskarte (⚡ analysieren, 🗑️)
 │   └── web/
 │       ├── app.py              # FastAPI-Factory, Middleware (Security-Header, Origin), Login
 │       ├── security.py         # argon2-cffi, Server-Side-Sessions, CSRF, Rate-Limit, Header
@@ -721,6 +725,10 @@ landen mit dem Modulnamen in `ai_usage.module`.
 **`/analyze now`:** Dieselbe Vorverarbeitung und derselbe Prompt, aber `generate()` pro Beleg mit
 Inline-Daten (keine Files API), maximal 4 Aufrufe parallel, `mode='sync'` in `ai_batch_jobs`.
 Danach kommen die Review-Karten sofort.
+
+`/analyze` ist seit Calendar K3 ein **Core-Befehl**: Der Dispatcher ruft nacheinander
+`analyze(chat_id, now=…)` jedes Moduls mit `uses_ai` auf (Finance, dann Calendar). Jedes Modul
+meldet sich selbst; ist nirgends etwas offen, kommt eine einzige Meldung „Nichts zu analysieren“.
 
 **Ausgabe-Schema (`ExtractionResult`, Pydantic, `extra='forbid'`):**
 

@@ -81,7 +81,7 @@ async def test_jobs_are_registered(env: Env) -> None:
 
 
 async def test_analyze_without_receipts(env: Env) -> None:
-    assert "Keine offenen Belege" in await env.command("analyze")
+    assert "Nichts zu analysieren" in await env.command("analyze")
     assert env.llm.calls == 0
 
 

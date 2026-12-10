@@ -1,0 +1,238 @@
+"""Calendar K3, pure logic: date parsing, the AI output model and the mark filter."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from stashbot.modules.calendar.models import parse_extraction
+from stashbot.modules.calendar.parse import parse_clock, parse_date
+from stashbot.modules.calendar.resolve import NO_EVENTS, NO_MARKS, resolve
+
+TODAY = date(2026, 12, 9)  # a Wednesday
+
+
+def event(**overrides: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "title": "Zahnarzt",
+        "day": 12,
+        "month": 3,
+        "year": None,
+        "relative": None,
+        "start_time": "14:30",
+        "end_time": None,
+        "location": None,
+        "notes": None,
+        "marked": False,
+        "mark_kind": None,
+        "source_text": "Di 12.03. 14:30 Zahnarzt",
+        "confidence": 0.9,
+    }
+    data.update(overrides)
+    return data
+
+
+def extraction(*events: dict[str, Any], has_marks: bool = False, warning: str | None = None) -> str:
+    return json.dumps({"events": list(events), "has_marks": has_marks, "warning": warning})
+
+
+# --- parse_date / parse_clock --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("heute", date(2026, 12, 9)),
+        ("Morgen", date(2026, 12, 10)),
+        ("übermorgen", date(2026, 12, 11)),
+        ("12.3.", date(2027, 3, 12)),
+        ("12.3", date(2027, 3, 12)),
+        ("12.03.2027", date(2027, 3, 12)),
+        ("12.3.27", date(2027, 3, 12)),
+        ("9.12.", date(2026, 12, 9)),  # today counts
+        ("8.12.", date(2027, 12, 8)),  # already passed → next year
+        ("29.2.", date(2028, 2, 29)),  # next leap year
+        ("12. März", date(2027, 3, 12)),
+        ("12. Mär", date(2027, 3, 12)),
+        ("3. Mai 2027", date(2027, 5, 3)),
+        ("2027-03-12", date(2027, 3, 12)),
+        ("Di 12.3.", date(2027, 3, 12)),
+        ("Freitag, 11. Dezember 2026", date(2026, 12, 11)),
+        ("Di", date(2026, 12, 15)),
+        ("Mittwoch", date(2026, 12, 16)),  # same weekday = next week
+        ("Fr.", date(2026, 12, 11)),
+        ("nächsten Dienstag", date(2026, 12, 15)),
+        ("kommenden Freitag", date(2026, 12, 11)),
+        ("am Samstag", date(2026, 12, 12)),
+        ("übernächsten Dienstag", date(2026, 12, 22)),
+        ("in 3 Tagen", date(2026, 12, 12)),
+        ("in 2 Wochen", date(2026, 12, 23)),
+        ("in einer Woche", date(2026, 12, 16)),
+        ("in einem Monat", date(2027, 1, 9)),
+        ("in zwei Monaten", date(2027, 2, 9)),
+        ("  12.3.  ", date(2027, 3, 12)),
+    ],
+)
+def test_parse_date(text: str, expected: date) -> None:
+    assert parse_date(text, TODAY) == expected
+
+
+@pytest.mark.parametrize(
+    "text", ["", "31.2.", "32.1.", "12.13.", "irgendwann", "nächste Woche", "in 0 Tagen", "13. Foo"]
+)
+def test_parse_date_unknown(text: str) -> None:
+    assert parse_date(text, TODAY) is None
+
+
+def test_month_end_is_clamped() -> None:
+    assert parse_date("in einem Monat", date(2027, 1, 31)) == date(2027, 2, 28)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("14:30", "14:30"),
+        ("14.30", "14:30"),
+        ("9", "09:00"),
+        ("14 Uhr", "14:00"),
+        ("8:05 Uhr", "08:05"),
+        ("14h", "14:00"),
+        ("24:00", None),
+        ("14:60", None),
+        ("nachmittags", None),
+    ],
+)
+def test_parse_clock(text: str, expected: str | None) -> None:
+    assert parse_clock(text) == expected
+
+
+# --- model --------------------------------------------------------------------------------------
+
+
+def test_extraction_tolerates_fence_and_cuts_text() -> None:
+    raw = extraction(event(title="x" * 200, day=45, year=27, mark_kind="star", confidence=3))
+    (parsed,) = parse_extraction(f"```json\n{raw}\n```").events
+    assert parsed.title == "x" * 80 and parsed.day is None and parsed.year == 2027
+    assert parsed.mark_kind == "other" and parsed.confidence == 1.0
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "kein JSON",
+        '{"events": [], "has_marks": false, "warning": null, "extra": 1}',
+        json.dumps({"events": [event(day="12")], "has_marks": False, "warning": None}),
+        json.dumps({"events": [event(title=5)], "has_marks": False, "warning": None}),
+        json.dumps({"has_marks": False}),
+    ],
+    ids=["not-json", "extra-key", "day-as-string", "title-as-number", "no-events"],
+)
+def test_extraction_rejects_broken_structure(raw: str) -> None:
+    with pytest.raises(ValidationError):
+        parse_extraction(raw)
+
+
+def test_at_most_30_events() -> None:
+    raw = extraction(*[event() for _ in range(40)])
+    assert len(parse_extraction(raw).events) == 30
+
+
+# --- resolve ------------------------------------------------------------------------------------
+
+
+def resolved(*events: dict[str, Any], **kwargs: Any):  # type: ignore[no-untyped-def]
+    return resolve(parse_extraction(extraction(*events, **kwargs)), TODAY)
+
+
+def test_only_marked_events_count() -> None:
+    result = resolved(
+        event(title="A", day=1, month=2),
+        event(title="B", day=5, month=2, marked=True, mark_kind="circled"),
+        event(title="C", day=9, month=2),
+        has_marks=True,
+    )
+    assert [d.title for d in result.drafts] == ["B"]
+    assert result.has_marks and result.warning == "2 nicht markierte Termine ausgelassen."
+    assert result.drafts[0].mark_kind == "circled" and result.drafts[0].date == "2027-02-05"
+
+
+def test_nothing_marked_keeps_all_with_warning() -> None:
+    result = resolved(event(title="A", day=1, month=2), event(title="B", day=5, month=2))
+    assert [d.title for d in result.drafts] == ["A", "B"]
+    assert result.warning == NO_MARKS
+
+
+def test_marks_claimed_but_none_flagged_keeps_all() -> None:
+    result = resolved(event(title="A"), event(title="B", day=1, month=4), has_marks=True)
+    assert len(result.drafts) == 2 and result.warning == NO_MARKS
+
+
+def test_single_unmarked_event_needs_no_warning() -> None:
+    result = resolved(event(), warning="Bild leicht unscharf.")
+    (draft,) = result.drafts
+    assert result.warning == "Bild leicht unscharf."
+    assert (draft.title, draft.date, draft.start_time, draft.end_time, draft.warning) == (
+        "Zahnarzt",
+        "2027-03-12",
+        "14:30",
+        None,
+        None,
+    )
+
+
+def test_no_events() -> None:
+    result = resolved()
+    assert result.drafts == [] and result.warning == NO_EVENTS
+
+
+def test_date_only_and_title_missing() -> None:
+    (draft,) = resolved(event(title=None, start_time=None)).drafts
+    assert draft.title is None and draft.start_time is None and draft.date == "2027-03-12"
+
+
+def test_year_relative_and_missing_dates() -> None:
+    drafts = resolved(
+        event(title="mit Jahr", day=12, month=3, year=2028),
+        event(title="relativ", day=None, month=None, relative="nächsten Dienstag"),
+        event(title="unklar", day=None, month=None, relative="bald mal"),
+        event(title="ohne", day=None, month=None),
+        event(title="ungültig", day=31, month=2),
+    ).drafts
+    by_title = {d.title: d for d in drafts}
+    assert by_title["mit Jahr"].date == "2028-03-12"
+    assert by_title["relativ"].date == "2026-12-15" and by_title["relativ"].warning is None
+    assert by_title["unklar"].date is None and "bald mal" in (by_title["unklar"].warning or "")
+    assert by_title["ohne"].date is None and by_title["ohne"].warning is None
+    assert by_title["ungültig"].date is None and "ungültig" in (by_title["ungültig"].warning or "")
+    # sorted by date, undated last
+    assert [d.title for d in drafts][:2] == ["relativ", "mit Jahr"]
+
+
+def test_past_and_far_future_warn() -> None:
+    past, far = resolved(
+        event(title="alt", day=1, month=6, year=2026),
+        event(title="weit", day=1, month=1, year=2030),
+    ).drafts
+    assert "Vergangenheit" in (past.warning or "")
+    assert "zwei Jahre" in (far.warning or "")
+
+
+def test_times_are_checked() -> None:
+    drafts = resolved(
+        event(title="a", start_time="14:00", end_time="13:00"),
+        event(title="b", start_time="nachmittags", end_time="17:00"),
+        event(title="c", start_time="9", end_time="10.30"),
+        event(title="d", start_time=None, end_time="12:00"),
+        event(title="e", confidence=0.2),
+    ).drafts
+    by_title = {d.title: d for d in drafts}
+    assert by_title["a"].end_time is None and "Ende vor Beginn" in (by_title["a"].warning or "")
+    assert by_title["b"].start_time is None and by_title["b"].end_time is None
+    assert "ganztägig" in (by_title["b"].warning or "")
+    assert (by_title["c"].start_time, by_title["c"].end_time) == ("09:00", "10:30")
+    assert by_title["d"].start_time is None and by_title["d"].end_time is None
+    assert "Unsicher" in (by_title["e"].warning or "")

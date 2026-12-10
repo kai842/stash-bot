@@ -5,11 +5,11 @@ Callback data: ``ci:<op>:<input_id>``
 ====  ===========================================
 op    meaning
 ====  ===========================================
+now   analyse right now (synchronous, standard price)
 d     discard the input (deletes its files)
 ====  ===========================================
 
-``⚡ Jetzt analysieren`` (``ci:now``) follows with the analysis (K3), the review card prefix
-``cr`` with the review (K4).
+The review cards (prefix ``cr``) follow with K4.
 """
 
 from __future__ import annotations
@@ -41,14 +41,22 @@ def describe(cal_input: CalInput) -> str:
     return ", ".join(parts)
 
 
-def _status_line(cal_input: CalInput, analysis_time: time) -> str:
+def _found(events: int) -> str:
+    if events == 0:
+        return "📋 Keine Termine erkannt – im Review lassen sich welche ergänzen."
+    if events == 1:
+        return "📋 1 Termin erkannt – kommt im nächsten Review."
+    return f"📋 {events} Termine erkannt – kommen im nächsten Review."
+
+
+def _status_line(cal_input: CalInput, analysis_time: time, events: int | None) -> str:
     match cal_input.status:
         case "pending":
             return f"⏳ Wird um {analysis_time:%H:%M} Uhr analysiert."
         case "batch_submitted":
             return "🤖 Wird gerade analysiert."
         case "analyzed":
-            return "📋 Analysiert – die Termine kommen im nächsten Review."
+            return _found(events or 0)
         case "analysis_failed":
             return "⚠️ Analyse fehlgeschlagen – kommt zum manuellen Ausfüllen ins Review."
         case "done":
@@ -57,18 +65,25 @@ def _status_line(cal_input: CalInput, analysis_time: time) -> str:
             return "🗑️ Verworfen."
 
 
-def render_text(cal_input: CalInput, *, analysis_time: time) -> str:
+def render_text(cal_input: CalInput, *, analysis_time: time, events: int | None = None) -> str:
     lines = [f"📅 <b>Termin-Eingang #{cal_input.id}</b> · {describe(cal_input)}"]
     if cal_input.caption_text:
         caption = truncate(cal_input.caption_text, CAPTION_PREVIEW)
         lines.append(f"<i>„{html.escape(caption)}“</i>")
     if cal_input.status == "pending":
         lines.append("Für die Termin-Analyse vorgemerkt.")
-    lines.append(_status_line(cal_input, analysis_time))
+    lines.append(_status_line(cal_input, analysis_time, events))
+    if cal_input.status == "pending" and cal_input.last_error:
+        lines.append("🔁 Letzter Versuch fehlgeschlagen – wird wiederholt.")
     return "\n".join(lines)
 
 
 def keyboard(cal_input: CalInput) -> Keyboard | None:
     if not cal_input.is_open:
         return None
-    return [[Button("🗑️ Verwerfen", cb(INTAKE_PREFIX, "d", cal_input.id))]]
+    return [
+        [
+            Button("⚡ Jetzt analysieren", cb(INTAKE_PREFIX, "now", cal_input.id)),
+            Button("🗑️ Verwerfen", cb(INTAKE_PREFIX, "d", cal_input.id)),
+        ]
+    ]

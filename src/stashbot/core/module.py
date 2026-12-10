@@ -131,6 +131,12 @@ class BaseModule:
     def jobs(self) -> Sequence[JobSpec]:
         return ()
 
+    async def analyze(self, chat_id: int, *, now: bool) -> bool:
+        """``/analyze`` (core command, modules with ``uses_ai``): start the analysis of open
+        items – as a batch, or synchronously with ``now`` – and report in the chat. Returns
+        ``False`` (and sends nothing) if nothing was open."""
+        return False
+
     async def claims(self, item: IntakeItem) -> bool:
         """Pattern rule (§3.2 step 5): claim an untagged item, e.g. "#2 Betrag 14,50"."""
         return False

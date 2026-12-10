@@ -1,9 +1,11 @@
-"""Calendar data objects (rows of ``cal_inputs``; events follow in K3/K4)."""
+"""Calendar data objects: inputs, the AI output and event drafts."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 InputStatus = Literal[
     "pending", "batch_submitted", "analyzed", "analysis_failed", "done", "discarded"
@@ -43,6 +45,7 @@ class CalInput:
     files: tuple[InputFile, ...]
     analysis_attempts: int
     last_error: str | None
+    ai_warning: str | None = None
 
     @property
     def is_text_only(self) -> bool:
@@ -52,3 +55,175 @@ class CalInput:
     def is_open(self) -> bool:
         """Still before the analysis: the user may discard it from the intake card."""
         return self.status == "pending"
+
+
+# --- AI output (docs/plans/calendar.md §4.3) ---------------------------------------------------
+# Structure is strict (extra="forbid", types); content is lenient: overlong text is cut, numbers
+# out of range become None. Python decides what a missing or odd value means (``resolve.py``).
+
+MarkKind = Literal["circled", "underlined", "highlighted", "checked", "other"]
+MAX_EVENTS = 30
+LIMITS = {
+    "title": 80,
+    "relative": 60,
+    "start_time": 20,
+    "end_time": 20,
+    "location": 120,
+    "notes": 300,
+    "source_text": 200,
+    "warning": 200,
+}
+
+
+def _text(value: Any, limit: int) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Text erwartet")
+    cleaned = " ".join(value.split())
+    return cleaned[:limit].rstrip() or None
+
+
+def _in_range(value: Any, low: int, high: int) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("Ganzzahl erwartet")
+    return value if low <= value <= high else None
+
+
+class ExtractedEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = None
+    day: int | None = None
+    month: int | None = None
+    year: int | None = None
+    relative: str | None = None
+    start_time: str | None = None
+    end_time: str | None = None
+    location: str | None = None
+    notes: str | None = None
+    marked: bool = False
+    mark_kind: MarkKind | None = None
+    source_text: str | None = None
+    confidence: float = Field(default=0.5)
+
+    @field_validator(
+        "title",
+        "relative",
+        "start_time",
+        "end_time",
+        "location",
+        "notes",
+        "source_text",
+        mode="before",
+    )
+    @classmethod
+    def _cut(cls, value: Any, info: ValidationInfo) -> str | None:
+        return _text(value, LIMITS[info.field_name or ""])
+
+    @field_validator("day", mode="before")
+    @classmethod
+    def _day(cls, value: Any) -> int | None:
+        return _in_range(value, 1, 31)
+
+    @field_validator("month", mode="before")
+    @classmethod
+    def _month(cls, value: Any) -> int | None:
+        return _in_range(value, 1, 12)
+
+    @field_validator("year", mode="before")
+    @classmethod
+    def _year(cls, value: Any) -> int | None:
+        if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 100:
+            value += 2000
+        return _in_range(value, 1900, 2200)
+
+    @field_validator("mark_kind", mode="before")
+    @classmethod
+    def _kind(cls, value: Any) -> Any:
+        known = ("circled", "underlined", "highlighted", "checked", "other")
+        if value is None or value in known:
+            return value
+        return "other"
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _confidence(cls, value: Any) -> float:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError("Zahl erwartet")
+        return min(max(float(value), 0.0), 1.0)
+
+
+class EventExtraction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    events: list[ExtractedEvent]
+    has_marks: bool = False
+    warning: str | None = None
+
+    @field_validator("events", mode="before")
+    @classmethod
+    def _at_most(cls, value: Any) -> Any:
+        return value[:MAX_EVENTS] if isinstance(value, list) else value
+
+    @field_validator("warning", mode="before")
+    @classmethod
+    def _cut(cls, value: Any) -> str | None:
+        return _text(value, LIMITS["warning"])
+
+
+def parse_extraction(text: str) -> EventExtraction:
+    """Parse model output; tolerates a ```json fence around the object."""
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`")
+        cleaned = cleaned[4:] if cleaned.lower().startswith("json") else cleaned
+    return EventExtraction.model_validate_json(cleaned)
+
+
+# --- event drafts --------------------------------------------------------------------------------
+
+EventStatus = Literal["draft", "confirmed", "synced", "sync_failed", "deleted", "undone"]
+
+
+@dataclass(frozen=True)
+class EventDraft:
+    """A resolved event before it is stored (``cal_events`` row without ids/timestamps)."""
+
+    title: str | None
+    date: str | None  # YYYY-MM-DD
+    start_time: str | None  # HH:MM; None = all-day
+    end_time: str | None
+    location: str | None
+    notes: str | None
+    source_text: str | None
+    marked: bool
+    mark_kind: str | None
+    confidence: float | None
+    warning: str | None
+
+
+@dataclass(frozen=True)
+class CalEvent:
+    id: int
+    input_id: int | None
+    status: EventStatus
+    title: str | None
+    date: str | None
+    start_time: str | None
+    end_time: str | None
+    location: str | None
+    notes: str | None
+    source_text: str | None
+    marked: bool
+    mark_kind: str | None
+    confidence: float | None
+    warning: str | None
+    review_round_id: int | None
+    review_number: int | None
+
+    @property
+    def all_day(self) -> bool:
+        return self.start_time is None

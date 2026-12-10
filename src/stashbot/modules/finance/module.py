@@ -483,9 +483,6 @@ class FinanceModule(BaseModule):
     def commands(self) -> Sequence[CommandSpec]:
         return [
             CommandSpec("cat", "Kategorien anzeigen", self._cmd_categories),
-            CommandSpec(
-                "analyze", "Offene Belege analysieren (/analyze now = sofort)", self._cmd_analyze
-            ),
             CommandSpec("review", "Offene Belege prüfen und buchen", self._cmd_review),
             CommandSpec("usage", "KI-Verbrauch und Kosten", self._cmd_usage),
         ]
@@ -602,30 +599,30 @@ class FinanceModule(BaseModule):
         for chat_id in self.ctx.settings.telegram.allowed_chat_ids[:1]:
             await self.ctx.messenger.send_text(chat_id, text, silent=True)
 
-    async def _cmd_analyze(self, event: CommandEvent) -> None:
+    async def analyze(self, chat_id: int, *, now: bool) -> bool:
+        """``/analyze`` (core command): open receipts as a batch, or right now."""
         messenger = self.ctx.messenger
         pending = await self.repo.receipts_by_status("pending")
         if not pending:
-            await messenger.send_text(event.chat_id, "Keine offenen Belege zum Analysieren.")
-            return
+            return False
         try:
-            if event.args.strip().lower() == "now":
+            if now:
                 await messenger.send_text(
-                    event.chat_id, f"🤖 Analysiere {len(pending)} Beleg(e) sofort …", silent=True
+                    chat_id, f"🤖 Analysiere {len(pending)} Beleg(e) sofort …", silent=True
                 )
                 report = await self.analysis.analyze_sync()
                 await self.refresh_intake_cards(report.touched + report.retrying)
-                await messenger.send_text(event.chat_id, sync_summary(report))
+                await messenger.send_text(chat_id, sync_summary(report))
                 if report.touched:
-                    await self.review.start_round(event.chat_id, announce_empty=False)
-                return
+                    await self.review.start_round(chat_id, announce_empty=False)
+                return True
             result = await self.analysis.submit_batch()
         except LLMUnavailableError as exc:
-            await messenger.send_text(event.chat_id, f"⚠️ Gemini ist nicht eingerichtet: {exc}.")
-            return
+            await messenger.send_text(chat_id, f"⚠️ Gemini ist nicht eingerichtet: {exc}.")
+            return True
         except AnalysisError:
-            await messenger.send_text(event.chat_id, ANALYSIS_FAILED)
-            return
+            await messenger.send_text(chat_id, ANALYSIS_FAILED)
+            return True
         await self.refresh_intake_cards(await self._submitted_ids(result.job_id) + result.failed)
         text = (
             f"🤖 Batch mit {result.submitted} Beleg(en) gestartet (50 % günstiger, dauert "
@@ -635,7 +632,8 @@ class FinanceModule(BaseModule):
         )
         if result.failed:
             text += f"\n⚠️ {len(result.failed)} Datei(en) nicht lesbar – kommen ins Review."
-        await messenger.send_text(event.chat_id, text)
+        await messenger.send_text(chat_id, text)
+        return True
 
     async def _cmd_usage(self, event: CommandEvent) -> None:
         summary = await self.analysis_usage_summary()

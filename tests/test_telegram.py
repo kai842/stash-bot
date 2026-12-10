@@ -213,10 +213,10 @@ async def test_runtime_post_init_wires_everything(
         assert [c.command for c in calls[0]] == [
             "help",
             "cancel",
+            "analyze",  # core command for all AI modules
             "private",
             "done",
             "cat",
-            "analyze",
             "review",
             "usage",
         ]

@@ -127,7 +127,10 @@ async def test_photo_becomes_intake_card(env: Env) -> None:
     assert message_id == picker_card.message_id
     assert "Termin-Eingang #1" in text and "1 Foto" in text and "Zahnarzt" in text
     assert "vorgemerkt" in text and "06:00" in text
-    assert [b.text for row in keyboard or [] for b in row] == ["🗑️ Verwerfen"]
+    assert [b.text for row in keyboard or [] for b in row] == [
+        "⚡ Jetzt analysieren",
+        "🗑️ Verwerfen",
+    ]
     assert all(len((b.callback_data or "").encode()) <= 64 for row in keyboard or [] for b in row)
     ref = await env.dispatcher.ctx.bot_messages.lookup(1, picker_card.message_id)
     assert ref is not None and (ref.module, ref.kind, ref.ref_id) == ("calendar", "intake_card", 1)

@@ -31,6 +31,7 @@ SWEEP_INTERVAL = timedelta(seconds=3)
 STATE_EXPIRY_INTERVAL = timedelta(seconds=30)
 ERROR_TEXT = "⚠️ Das konnte ich nicht verarbeiten. Details stehen im Server-Log."
 NO_MODULE_TEXT = "Dafür ist kein Modul aktiv."
+NOTHING_TO_ANALYZE = "Nichts zu analysieren – es gibt keine offenen Einträge."
 CORE_COMMANDS = ("start", "help", "cancel")
 AUTH_ATTEMPT_RETENTION = timedelta(days=30)
 PICKER_PREFIX = "in"
@@ -279,11 +280,36 @@ class Dispatcher:
     # --- core commands -------------------------------------------------------------------------
 
     def _core_commands(self) -> list[CommandSpec]:
-        return [
+        commands = [
             CommandSpec("start", "Begrüßung und Hilfe", self._cmd_help, show_in_menu=False),
             CommandSpec("help", "Alle Befehle", self._cmd_help),
             CommandSpec("cancel", "Laufende Eingabe oder Modus abbrechen", self._cmd_cancel),
         ]
+        if any(m.uses_ai for m in self.modules):
+            commands.append(
+                CommandSpec(
+                    "analyze",
+                    "Offene Belege/Termine analysieren (/analyze now = sofort)",
+                    self._cmd_analyze,
+                )
+            )
+        return commands
+
+    async def _cmd_analyze(self, event: CommandEvent) -> None:
+        """Every AI module in turn; an error in one does not stop the others."""
+        now = event.args.strip().lower() == "now"
+        handled = False
+        for module in self.modules:
+            if not module.uses_ai:
+                continue
+            try:
+                handled = await module.analyze(event.chat_id, now=now) or handled
+            except Exception:
+                log.exception("/analyze in %s fehlgeschlagen", module.name)
+                await self._safe_send(event.chat_id, ERROR_TEXT)
+                handled = True
+        if not handled:
+            await self.ctx.messenger.send_text(event.chat_id, NOTHING_TO_ANALYZE)
 
     async def _cmd_help(self, event: CommandEvent) -> None:
         lines = ["<b>StashBot</b>", ""]

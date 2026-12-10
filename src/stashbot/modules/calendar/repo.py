@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from typing import Any
 
 import aiosqlite
 
@@ -11,9 +12,17 @@ from stashbot.clock import Clock, to_iso
 from stashbot.core.db import Database
 from stashbot.modules.calendar.models import (
     INPUT_TRANSITIONS,
+    CalEvent,
     CalInput,
+    EventDraft,
+    EventStatus,
     InputFile,
     InputStatus,
+)
+
+# Columns that callers may update through ``update_input`` (guards against typos/injection).
+INPUT_UPDATABLE = frozenset(
+    {"batch_job_id", "batch_key", "analysis_attempts", "has_marks", "ai_warning", "last_error"}
 )
 
 
@@ -33,6 +42,28 @@ def _input(row: aiosqlite.Row) -> CalInput:
         files=tuple(InputFile(**f) for f in json.loads(row["files"])),
         analysis_attempts=row["analysis_attempts"],
         last_error=row["last_error"],
+        ai_warning=row["ai_warning"],
+    )
+
+
+def _event(row: aiosqlite.Row) -> CalEvent:
+    return CalEvent(
+        id=row["id"],
+        input_id=row["input_id"],
+        status=row["status"],
+        title=row["title"],
+        date=row["date"],
+        start_time=row["start_time"],
+        end_time=row["end_time"],
+        location=row["location"],
+        notes=row["notes"],
+        source_text=row["source_text"],
+        marked=bool(row["marked"]),
+        mark_kind=row["mark_kind"],
+        confidence=row["confidence"],
+        warning=row["warning"],
+        review_round_id=row["review_round_id"],
+        review_number=row["review_number"],
     )
 
 
@@ -107,3 +138,69 @@ class CalendarRepo:
             changed = cursor.rowcount
             await cursor.close()
         return changed == 1
+
+    async def update_input(self, input_id: int, **fields: Any) -> None:
+        unknown = set(fields) - INPUT_UPDATABLE
+        if unknown:
+            raise ValueError(f"unbekannte Felder {unknown}")
+        assignments = ", ".join(f"{k} = ?" for k in fields)
+        await self.db.execute(
+            f"UPDATE cal_inputs SET {assignments}, updated_at = ? WHERE id = ?",
+            (*fields.values(), self._now(), input_id),
+        )
+
+    async def store_analysis(
+        self,
+        input_id: int,
+        *,
+        expected: InputStatus,
+        drafts: Sequence[EventDraft],
+        has_marks: bool,
+        warning: str | None,
+    ) -> bool:
+        """Drafts + status ``analyzed`` in one transaction; False (nothing written) if the input
+        is no longer in ``expected`` – a late or duplicate result never adds events twice."""
+        now = self._now()
+        async with self.db.transaction() as conn:
+            cursor = await conn.execute(
+                "UPDATE cal_inputs SET status = 'analyzed', has_marks = ?, ai_warning = ?,"
+                " last_error = NULL, updated_at = ? WHERE id = ? AND status = ?",
+                (int(has_marks), warning, now, input_id, expected),
+            )
+            changed = cursor.rowcount
+            await cursor.close()
+            if changed != 1:
+                return False
+            for d in drafts:
+                await conn.execute(
+                    "INSERT INTO cal_events (input_id, status, title, date, start_time, end_time,"
+                    " location, notes, source_text, marked, mark_kind, confidence, warning,"
+                    " created_at, updated_at)"
+                    " VALUES (?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        input_id,
+                        d.title,
+                        d.date,
+                        d.start_time,
+                        d.end_time,
+                        d.location,
+                        d.notes,
+                        d.source_text,
+                        int(d.marked),
+                        d.mark_kind,
+                        d.confidence,
+                        d.warning,
+                        now,
+                        now,
+                    ),
+                )
+        return True
+
+    async def events_for_input(self, input_id: int, *statuses: EventStatus) -> list[CalEvent]:
+        sql = "SELECT * FROM cal_events WHERE input_id = ?"
+        params: list[Any] = [input_id]
+        if statuses:
+            sql += f" AND status IN ({','.join('?' for _ in statuses)})"
+            params += statuses
+        rows = await self.db.fetch_all(sql + " ORDER BY id", params)
+        return [_event(r) for r in rows]

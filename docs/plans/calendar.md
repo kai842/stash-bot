@@ -274,9 +274,36 @@ Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbund
     `core.paths.write_private_file()` (atomar, 0600).
   - AGENTS.md: Regel 13 (Google nur nach Bestätigung, keine Termin-Inhalte im Log, kein
     Vault-Import), Callback-Präfixe `ci:`/`cr:`.
-- [ ] **K3 – Analyse:** Prompt + Schema, Adapter, Markierungs-Filter, Jahr/relativ-Auflösung,
+- [x] **K3 – Analyse:** Prompt + Schema, Adapter, Markierungs-Filter, Jahr/relativ-Auflösung,
   `/analyze now` inkl. Termine, Kosten in `ai_usage`. Tests mit Fake-LLM (markiert/unmarkiert/
   gemischt, nur Datum, kaputtes JSON).
+  - Neu: `prompt.py` (Prompt + JSON-Schema), `adapter.py` (`CalendarAdapter`, Keys `c<id>a<n>`),
+    `resolve.py` (reine Logik), `parse.py` (Datum + Uhrzeit; K4 ergänzt Eingaben/Tabelle),
+    Pydantic-Modelle in `models.py`.
+  - Ein Request pro Eingang; ein Album schickt alle Dateien im selben Request. Eigener Batch-Job
+    pro Lauf (`ai_batch_jobs.module = 'calendar'`), Jobs `calendar.analysis` (06:00 wie
+    Finance), `calendar.poll`, `calendar.maintenance` (Gemini-Uploads aufräumen).
+  - **Planänderung `/analyze`:** Zwei Module können denselben Befehl nicht anmelden. `/analyze`
+    ist darum jetzt ein **Core-Befehl**, der `BaseModule.analyze(chat_id, now=…)` jedes Moduls mit
+    `uses_ai` aufruft (Finance zuerst). Im Menü steht er jetzt direkt nach `/cancel`.
+  - Modell-Ausgabe: Struktur streng (`extra='forbid'`, Typen; sonst Wiederholung wie bei Finance),
+    Inhalt nachsichtig (zu lange Texte werden gekürzt, Tag 45 → `None`, unbekannte
+    Markierungsart → `other`, höchstens 30 Termine).
+  - Filter (deterministisch): `has_marks and any(marked)` → nur markierte, Hinweis „n nicht
+    markierte Termine ausgelassen“; sonst alle, ab 2 Terminen mit Warnung (E-K4). Keine Termine
+    → Hinweis, das Review kann welche ergänzen (K4).
+  - Datum: Tag/Monat ohne Jahr → nächstes Vorkommen ab Eingangstag (Zeitzone
+    `storage.timezone`; 29.2. → nächstes Schaltjahr); `relative` über `parse.py`. Warnungen:
+    ungültig, unklar, Vergangenheit, > 2 Jahre, Uhrzeit unklar (→ ganztägig), Ende ≤ Beginn
+    (Ende verworfen), Confidence < 0,5.
+  - Entwürfe und Status `analyzed` entstehen in **einer** Transaktion, nur wenn der Eingang noch
+    im erwarteten Status ist: Späte oder doppelte Ergebnisse fügen nie Termine doppelt ein.
+  - Eingangskarte: `⚡ Jetzt analysieren` (`ci:now`) ergänzt, nach der Analyse „📋 n Termine
+    erkannt – kommen im nächsten Review“. Verwerfen geht nur vor der Analyse.
+  - Versuche: dieselbe Grenze wie Finance (`finance.max_analysis_attempts`, Standard 3) – keine
+    neue Einstellung.
+  - Das Review (09:00, nach Finance) startet erst mit K4; bis dahin bleiben analysierte Eingänge
+    liegen (Modul ist in Produktion noch nicht aktiviert).
 - [ ] **K4 – Review in Telegram:** Runden, Karten, alle Buttons, ForceReply-Eingaben, `parse.py`
   (Tabelle mit ≥ 40 Fällen), Freitext-Patch, Ergänzen, Löschen, „Alle übernehmen“.
 - [ ] **K5 – Google-Sync:** OAuth-CLI, Token-Refresh, Insert mit fester ID, 409-Handling,
