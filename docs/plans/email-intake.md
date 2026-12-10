@@ -64,7 +64,7 @@ IMAP (993, TLS) ──poll──▶ sources/email/poller.py ──▶ parse (ema
 - `email.message_from_bytes(raw, policy=email.policy.default)`; Mail-Größe > `email.max_mail_mb`
   (Standard 25) → ablehnen mit Hinweis.
 - **Relevante Anhänge:** `application/pdf`, `image/jpeg|png|webp|heic`. Typ über den **Inhalt**
-  prüfen (vorhandene Erkennung in `core/mime.py` wiederverwenden), nicht über Endung/Header.
+  prüfen (`sniff_mime` in `modules/finance/files.py` wiederverwenden, ggf. nach `core/mime.py` verschieben), nicht über Endung/Header.
 - **Ignorieren:** Inline-Bilder mit `Content-ID`, die im HTML referenziert sind (Logos), Bilder
   < 30 KB, `.ics`, `.vcf`, `.p7s`/`smime`, `winmail.dat`. Archive (`zip` usw.) → Hinweis
   „nicht unterstützt“, nicht entpacken.
