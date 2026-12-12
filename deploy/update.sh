@@ -47,9 +47,9 @@ old=$(git -C "$APP_DIR" rev-parse HEAD)
 "${GIT_SRC[@]}" -C "$APP_DIR" pull --ff-only --quiet
 new=$(git -C "$APP_DIR" rev-parse HEAD)
 if [[ $old == "$new" ]]; then
-    echo "Code unveraendert ($(git -C "$APP_DIR" log --oneline -1))"
+    echo "Code unveraendert ($(git --no-pager -C "$APP_DIR" log --oneline -1))"
 else
-    git -C "$APP_DIR" log --oneline "$old..$new"
+    git --no-pager -C "$APP_DIR" log --oneline "$old..$new"
 fi
 
 step "Abhaengigkeiten"
