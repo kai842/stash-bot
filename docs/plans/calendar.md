@@ -10,7 +10,8 @@
 
 1. Fotos, Screenshots, PDFs oder Freitext mit Terminen schicken.
 2. Die KI liest die Termine aus. **Stehen mehrere Termine auf dem Bild, zählen nur die markierten**
-   (umkreist, unterstrichen, Textmarker, abgehakt).
+   (umkreist, unterstrichen, Textmarker, abgehakt, oder Finger/Stift/Gegenstand zeigt darauf –
+   `mark_kind = "pointed"`, ergänzt nach K7).
 3. Nach der Analyse kommen die Termine im **09:00-Review in Telegram**. Dort kann der User
    bestätigen, ändern, ergänzen (auch den **Titel**, wenn z. B. nur ein Datum erkannt wurde),
    die **Uhrzeit** nachtragen (optional – ohne Uhrzeit = **ganztägiger Termin**) und **einzelne

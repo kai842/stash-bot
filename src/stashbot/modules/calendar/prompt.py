@@ -22,8 +22,11 @@ Antworte ausschließlich mit einem JSON-Objekt nach dem vorgegebenen Schema.
 Regeln:
 - Gib ALLE erkennbaren Termine zurück (höchstens 30), auch nicht markierte.
 - marked = true, wenn der Termin hervorgehoben ist: umkreist, unterstrichen, mit Textmarker
-  markiert, abgehakt oder angekreuzt. mark_kind sagt wie. has_marks = true, wenn im Dokument
-  irgendein Termin so markiert ist. Gedruckter Fettdruck oder Farbe des Layouts zählt NICHT.
+  markiert, abgehakt oder angekreuzt – oder wenn auf dem Foto ein Finger, Stift oder anderer
+  Gegenstand (auch ein Pfeil) gezielt auf genau diesen Termin zeigt (mark_kind = "pointed").
+  mark_kind sagt wie. has_marks = true, wenn im Dokument irgendein Termin so markiert ist.
+  Gedruckter Fettdruck oder Farbe des Layouts zählt NICHT, ebenso wenig eine Hand, die nur das
+  Blatt hält, ohne auf einen bestimmten Termin zu zeigen.
 - Erfinde nichts: keine Uhrzeit, keinen Titel, kein Jahr, die nicht dastehen. Fehlt etwas,
   setze null. Ein Termin nur mit Datum ist in Ordnung (title = null).
 - day/month/year als Zahlen, year nur wenn das Jahr dasteht. Relative Angaben ("nächsten
@@ -63,7 +66,7 @@ EVENT_JSON_SCHEMA: dict[str, Any] = {
         "mark_kind": _nullable(
             {
                 "type": "string",
-                "enum": ["circled", "underlined", "highlighted", "checked", "other"],
+                "enum": ["circled", "underlined", "highlighted", "checked", "pointed", "other"],
             }
         ),
         "source_text": _nullable({"type": "string"}),

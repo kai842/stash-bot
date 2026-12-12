@@ -15,7 +15,7 @@ er legt sie ab.
   daraus eine Buchung. Fehlt der Preis, fragt der Bot danach.
 - **Termine:** Foto, PDF oder Text mit Terminen (Elternbrief, Terminzettel, Einladung). Gemini
   liest alle Termine aus; stehen mehrere drauf, zählen nur die markierten (umkreist,
-  unterstrichen, abgehakt). Im Review bestätigst du jeden Termin, erst dann trägt der Bot ihn in
+  unterstrichen, abgehakt oder mit dem Finger bzw. einem Stift draufgezeigt). Im Review bestätigst du jeden Termin, erst dann trägt der Bot ihn in
   deinen Google Kalender ein, mit Erinnerungen.
 - **E-Mail-Eingang (optional):** Rechnungen an ein eigenes Bot-Postfach weiterleiten. Jede Mail
   erscheint in Telegram als „📧 Betreff – wohin damit?“ und läuft danach genau wie ein Foto.
@@ -289,6 +289,12 @@ Weitere Befehle: `/review` (Review jetzt, Belege und Termine), `/analyze now` (B
 Termine sofort analysieren, zum Standardpreis), `/cat` (Kategorien), `/usage` (KI-Kosten nach
 Modul), `/cancel`, `/help`.
 
+**Markierungen bei Belegen:** Sind mehrere Bons oder Posten auf dem Foto (Kontoauszug,
+Bestellübersicht, mehrere Bons) und du hast einen umkreist, unterstrichen, markiert oder zeigst
+mit dem Finger bzw. einem Stift darauf, liest Gemini nur diesen aus; die Karte nennt das als
+Hinweis. Eine markierte Gesamtsumme auf einem einzelnen Bon ist einfach der Gesamtbetrag. Ist
+unklar, was gemeint ist, nimmt Gemini den Gesamtbetrag und warnt.
+
 **Review:** Jeder Beleg kommt als Karte mit Betrag, Händler, Datum und Kategorie. Du kannst:
 
 - bestätigen ✅
@@ -312,7 +318,8 @@ im Batch oder sofort mit ⚡) → Review in Telegram → nach deinem ✅ steht d
 Kalender. Ohne Bestätigung landet nichts in Google.
 
 - **Markierungen:** Stehen mehrere Termine auf dem Zettel und du hast welche umkreist,
-  unterstrichen, markiert oder abgehakt, kommen nur diese ins Review. Ohne Markierung kommen alle
+  unterstrichen, markiert oder abgehakt, oder zeigst beim Fotografieren mit dem Finger, einem
+  Stift oder Gegenstand auf einen (Karte: „👉 gezeigt“), kommen nur diese ins Review. Ohne Markierung kommen alle
   (mit Hinweis, falls es mehrere sind).
 - **Review-Karte** `#T1`, `#T2` …: ✅ Übernehmen · ✏️ Titel · 📅 Datum · 🕐 Uhrzeit · ⏱ Ende ·
   📍 Ort · 🖼️ Quelle (Foto/PDF für 10 Minuten) · ➕ weiterer Termin · 🗑️ Löschen. Unter der

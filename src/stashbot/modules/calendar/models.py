@@ -62,7 +62,7 @@ class CalInput:
 # Structure is strict (extra="forbid", types); content is lenient: overlong text is cut, numbers
 # out of range become None. Python decides what a missing or odd value means (``resolve.py``).
 
-MarkKind = Literal["circled", "underlined", "highlighted", "checked", "other"]
+MarkKind = Literal["circled", "underlined", "highlighted", "checked", "pointed", "other"]
 MAX_EVENTS = 30
 LIMITS = {
     "title": 80,
@@ -144,7 +144,7 @@ class ExtractedEvent(BaseModel):
     @field_validator("mark_kind", mode="before")
     @classmethod
     def _kind(cls, value: Any) -> Any:
-        known = ("circled", "underlined", "highlighted", "checked", "other")
+        known = ("circled", "underlined", "highlighted", "checked", "pointed", "other")
         if value is None or value in known:
             return value
         return "other"

@@ -44,6 +44,7 @@ MARKS = {
     "underlined": "➖ unterstrichen",
     "highlighted": "🖍️ markiert",
     "checked": "✔️ abgehakt",
+    "pointed": "👉 gezeigt",
     "other": "✳️ markiert",
 }
 

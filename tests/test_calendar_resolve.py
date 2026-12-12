@@ -263,3 +263,24 @@ def test_times_are_checked() -> None:
 def test_parse_time_input(text: str, expected: tuple[str | None, str | None] | None) -> None:
     parsed = parse_time_input(text)
     assert (None if parsed is None else (parsed.start, parsed.end)) == expected
+
+
+def test_pointed_with_finger_counts_as_mark() -> None:
+    result = resolved(
+        event(title="A", day=1, month=2),
+        event(title="B", day=5, month=2, marked=True, mark_kind="pointed"),
+        has_marks=True,
+    )
+    assert [d.title for d in result.drafts] == ["B"]
+    assert result.drafts[0].mark_kind == "pointed"
+
+
+def test_prompts_mention_pointing() -> None:
+    from stashbot.modules.calendar.prompt import EXTRACTION_JSON_SCHEMA, SYSTEM_INSTRUCTION
+    from stashbot.modules.calendar.review_cards import MARKS
+    from stashbot.modules.finance.analysis.prompt import SYSTEM_INSTRUCTION as FINANCE
+
+    assert "Finger" in SYSTEM_INSTRUCTION and "Finger" in FINANCE
+    kinds = EXTRACTION_JSON_SCHEMA["properties"]["events"]["items"]["properties"]["mark_kind"]
+    assert "pointed" in kinds["enum"]
+    assert MARKS["pointed"] == "👉 gezeigt"
