@@ -10,6 +10,21 @@
 </section>
 
 <section class="card">
+  <h2>Backups</h2>
+  {% if backups %}
+  <table class="num-table">
+    <thead><tr><th>Ziel</th><th>Letzter Lauf</th><th>Zustand</th></tr></thead>
+    <tbody>
+    {% for b in backups %}
+      <tr><td><code>{{ b.target }}</code></td><td>{{ b.at }}</td><td>{{ "✅" if b.ok else "⚠️" }} {{ b.text }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">Keine Backup-Ziele erwartet.</p>{% endif %}
+  <p class="hint">{% if backup_monitor %}Bei Problemen warnt der Bot in Telegram.{% else %}Telegram-Warnung ist aus (<code>[backup] monitor = false</code>).{% endif %}</p>
+</section>
+
+<section class="card">
   <h2>KI-Kosten (Schätzung, USD)</h2>
   <p class="hint">Modell: <code>{{ model or "–" }}</code>{% if not price_known %} · ⚠️ kein Preis hinterlegt, Kosten = 0{% endif %}</p>
   <table class="num-table">

@@ -1,0 +1,50 @@
+# Off-site backup of StashBot with restic: Google Cloud Storage and/or an external disk.
+# Started by stashbot-backup.service after each successful local backup (OnSuccess=).
+# Run by hand: sudo systemctl start stashbot-offsite    Log: journalctl -u stashbot-offsite
+# Targets: /etc/stashbot/offsite/<name>.env (deploy/offsite-setup.sh). See README "Backup".
+#
+# Runs as root so that the bot user (stashbot) can neither read the restic password and the
+# Google key nor delete the off-site copies. It only reads the local backups, writes its
+# status files and the restic cache – and the external disk, if one is mounted.
+
+[Unit]
+Description=StashBot off-site backup (restic)
+Wants=network-online.target
+After=network-online.target stashbot-backup.service
+ConditionDirectoryNotEmpty=/etc/stashbot/offsite
+
+[Service]
+Type=oneshot
+Environment=BACKUP_DIR=/var/backups/stashbot
+Environment=STATUS_DIR=/opt/stashbot/data/backup-status
+Environment=OFFSITE_TARGETS_DIR=/etc/stashbot/offsite
+ExecStart=/usr/bin/bash /opt/stashbot/deploy/offsite.sh
+CacheDirectory=stashbot-offsite
+CacheDirectoryMode=0700
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle
+LimitCORE=0
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+# Read the stashbot-owned backups (0700) and write the status files next to the bot's data.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=-/opt/stashbot/data/backup-status
+# External disk (optional; "-" = fine if it does not exist).
+ReadWritePaths=-/mnt/stashbot-backup
+UMask=0077

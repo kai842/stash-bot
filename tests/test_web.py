@@ -441,6 +441,26 @@ async def test_status_page(logged_in: Web) -> None:
     assert page.status_code == 200
     assert "Im Review" in page.text and "finance.review" in page.text
     assert "gemini-3.8-flash" in page.text and "Noch keine Analysen" in page.text
+    # Backups: the expected local backup has not reported yet.
+    assert "<code>local</code>" in page.text and "meldet sich nicht" in page.text
+
+
+async def test_status_page_backups(logged_in: Web) -> None:
+    web = logged_in
+    status_dir = web.data_dir / "backup-status"
+    status_dir.mkdir(parents=True, exist_ok=True)
+    (status_dir / "local.json").write_text(
+        '{"target": "local", "result": "ok", "code": "ok", "at": "2026-12-09T01:30:00+00:00",'
+        ' "last_success": "2026-12-09T01:30:00+00:00"}'
+    )
+    (status_dir / "gcs.json").write_text(
+        '{"target": "gcs", "result": "failed", "code": "restic_backup",'
+        ' "at": "2026-12-09T01:40:00+00:00", "last_success": null}'
+    )
+    page = await web.client.get("/status")
+    assert "09.12.2026 02:30" in page.text  # local time
+    assert "✅ letztes erfolgreiches Backup vor 6 h" in page.text
+    assert "⚠️ letzter Lauf fehlgeschlagen (restic backup fehlgeschlagen)" in page.text
 
 
 async def test_csv_export(logged_in: Web) -> None:

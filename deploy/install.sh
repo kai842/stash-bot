@@ -12,7 +12,8 @@ set -euo pipefail
 APP_DIR=/opt/stashbot
 SVC_USER=stashbot
 BACKUP_DIR=/var/backups/stashbot
-UNITS=(stashbot-bot.service stashbot-web.service stashbot-backup.service stashbot-backup.timer)
+UNITS=(stashbot-bot.service stashbot-web.service stashbot-backup.service stashbot-backup.timer
+       stashbot-offsite.service)
 
 die() { echo "FEHLER: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
@@ -124,7 +125,7 @@ fi
 # --- Services ------------------------------------------------------------------------------
 step "systemd-Dienste"
 install -o root -g root -m 755 "$APP_DIR/deploy/stashbot-admin" /usr/local/sbin/stashbot-admin
-install -d -o "$SVC_USER" -g "$SVC_USER" -m 700 "$BACKUP_DIR"
+install -d -o "$SVC_USER" -g "$SVC_USER" -m 700 "$BACKUP_DIR" "$APP_DIR/data/backup-status"
 for unit in "${UNITS[@]}"; do
     install -o root -g root -m 644 "$APP_DIR/deploy/$unit" "/etc/systemd/system/$unit"
 done

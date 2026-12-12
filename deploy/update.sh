@@ -12,7 +12,8 @@ APP_DIR=/opt/stashbot
 SVC_USER=stashbot
 BACKUP_DIR=/var/backups/stashbot
 SERVICES=(stashbot-bot stashbot-web)
-UNITS=(stashbot-bot.service stashbot-web.service stashbot-backup.service stashbot-backup.timer)
+UNITS=(stashbot-bot.service stashbot-web.service stashbot-backup.service stashbot-backup.timer
+       stashbot-offsite.service)
 
 die() { echo "FEHLER: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
@@ -71,9 +72,10 @@ step "Dienste stoppen"
 systemctl stop "${SERVICES[@]}"
 
 step "Backup"
-install -d -o "$SVC_USER" -g "$SVC_USER" -m 700 "$BACKUP_DIR"
-install -o root -g root -m 644 "$APP_DIR/deploy/stashbot-backup.service" \
-    /etc/systemd/system/stashbot-backup.service
+install -d -o "$SVC_USER" -g "$SVC_USER" -m 700 "$BACKUP_DIR" "$APP_DIR/data/backup-status"
+for unit in stashbot-backup.service stashbot-offsite.service; do
+    install -o root -g root -m 644 "$APP_DIR/deploy/$unit" "/etc/systemd/system/$unit"
+done
 systemctl daemon-reload
 systemctl start stashbot-backup.service || die "Backup fehlgeschlagen – Dienste bleiben gestoppt (journalctl -u stashbot-backup)"
 journalctl -u stashbot-backup --no-pager -o cat -n 1

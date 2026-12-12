@@ -39,5 +39,6 @@ def ensure_data_dirs(storage: StorageSettings) -> None:
         storage.finance_dir / "archive",
         storage.calendar_dir / "inbox",
         storage.tmp_dir,
+        storage.backup_status_dir,
     ):
         ensure_dir(path)

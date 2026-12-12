@@ -137,6 +137,20 @@ web.username = "admin"
 web.secure_cookies = true
 web.session_idle_days = 7
 
+# ── Backup-Überwachung ──────────────────────────────────────────────────────────────────
+# Der Bot liest stündlich die Statusdateien der Backup-Skripte (data/backup-status/) und warnt
+# in Telegram, wenn ein Backup fehlschlägt oder das letzte erfolgreiche älter als
+# max_age_hours ist; einmal täglich erinnert er, bis es wieder läuft (README, Abschnitt 9).
+# expected: Ziele, die sich melden MÜSSEN – "local" (tägliches Backup) plus die Namen aus
+# deploy/offsite-setup.sh, z. B. "gcs". Weitere Ziele werden überwacht, sobald sie laufen.
+backup.monitor = true
+backup.max_age_hours = 48
+backup.expected = ["local"]
+# backup.expected = ["local", "gcs", "usb"]
+# Eigene Grenze pro Ziel, z. B. für eine Platte, die nur ab und zu angeschlossen ist:
+# backup.target_max_age_hours = { usb = 336 }
+# backup.notify_chat_id = 0           # 0 = erste Chat-ID aus telegram.allowed_chat_ids
+
 # ── Logging ─────────────────────────────────────────────────────────────────────────────
 logging.level = "INFO"
 

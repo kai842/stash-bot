@@ -120,6 +120,14 @@ def _cmd_check_config(settings: Settings) -> int:
         print(f"  FEHLER E-Mail: {line}")
     for line in email_cli.warnings(settings):
         print(f"  Warnung E-Mail: {line}")
+    backup = settings.backup
+    if backup.monitor:
+        print(
+            f"  Backup-Monitor: an, erwartet {', '.join(backup.expected) or '–'}, "
+            f"Warnung nach {backup.max_age_hours} h"
+        )
+    else:
+        print("  Backup-Monitor: aus")
     if not settings.web.allowed_origins:
         print(
             "  Hinweis:       web.allowed_origins ist leer – hinter `tailscale serve` die "

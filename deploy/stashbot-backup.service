@@ -1,10 +1,13 @@
 # Daily local backup of StashBot (started by stashbot-backup.timer, also by deploy/update.sh).
 # Run by hand: sudo systemctl start stashbot-backup
 # Backups: /var/backups/stashbot/<date>/ (stashbot 0700), kept for 14 days. See README "Backup".
+# Result for the backup monitor: /opt/stashbot/data/backup-status/local.json.
 
 [Unit]
 Description=StashBot backup (databases, vault.key, vault blobs, receipts)
 After=stashbot-bot.service stashbot-web.service
+# Then copy it off the machine, encrypted (no-op without /etc/stashbot/offsite/*.env).
+OnSuccess=stashbot-offsite.service
 
 [Service]
 Type=oneshot

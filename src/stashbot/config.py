@@ -11,6 +11,7 @@ All secrets are :class:`pydantic.SecretStr` and never appear in ``repr``/logs.
 from __future__ import annotations
 
 import os
+import re
 from contextvars import ContextVar
 from datetime import time
 from pathlib import Path
@@ -114,6 +115,11 @@ class StorageSettings(BaseModel):
     @property
     def tmp_dir(self) -> Path:
         return self.data_dir / "tmp"
+
+    @property
+    def backup_status_dir(self) -> Path:
+        """Status files of deploy/backup.sh and deploy/offsite.sh (one JSON per target)."""
+        return self.data_dir / "backup-status"
 
     @property
     def email_pending_dir(self) -> Path:
@@ -298,6 +304,51 @@ class WebSettings(BaseModel):
     _normalize = field_validator("password_hash", mode="before")(_empty_to_none)
 
 
+BACKUP_TARGET_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+
+
+def _default_expected_backups() -> list[str]:
+    return ["local"]
+
+
+class BackupSettings(BaseModel):
+    """Backup monitor (README "Backup-Überwachung"): Telegram warning on failures or old backups."""
+
+    monitor: bool = True
+    max_age_hours: int = Field(default=48, ge=1, le=24 * 90)
+    # Targets that must report; others are watched as soon as they write a status file.
+    expected: list[str] = Field(default_factory=_default_expected_backups)
+    target_max_age_hours: dict[str, int] = Field(default_factory=dict)  # e.g. usb = 336
+    notify_chat_id: int = 0  # 0 = first telegram.allowed_chat_ids
+
+    @field_validator("expected")
+    @classmethod
+    def _targets(cls, value: list[str]) -> list[str]:
+        targets = list(dict.fromkeys(v.strip().lower() for v in value if v.strip()))
+        for target in targets:
+            if not BACKUP_TARGET_RE.match(target):
+                raise ValueError(f"ungültiger Backup-Zielname: {target!r} (a-z, 0-9, - und _)")
+        return targets
+
+    @field_validator("target_max_age_hours")
+    @classmethod
+    def _ages(cls, value: dict[str, int]) -> dict[str, int]:
+        for target, hours in value.items():
+            if not BACKUP_TARGET_RE.match(target):
+                raise ValueError(f"ungültiger Backup-Zielname: {target!r} (a-z, 0-9, - und _)")
+            if not 1 <= hours <= 24 * 365:
+                raise ValueError(f"target_max_age_hours.{target}: 1 bis 8760 Stunden")
+        return value
+
+    def max_age(self, target: str) -> int:
+        return self.target_max_age_hours.get(target, self.max_age_hours)
+
+    def notify_chat(self, allowed_chat_ids: list[int]) -> int | None:
+        if self.notify_chat_id:
+            return self.notify_chat_id
+        return allowed_chat_ids[0] if allowed_chat_ids else None
+
+
 class LoggingSettings(BaseModel):
     level: LogLevel = "INFO"
 
@@ -325,6 +376,7 @@ class Settings(BaseSettings):
     email: EmailSettings = Field(default_factory=EmailSettings)
     ai: AISettings = Field(default_factory=AISettings)
     web: WebSettings = Field(default_factory=WebSettings)
+    backup: BackupSettings = Field(default_factory=BackupSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
 
     @classmethod

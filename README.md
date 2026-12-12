@@ -200,6 +200,7 @@ Danach schreibst du dem Bot `/start`.
 | `stashbot-bot.service` | Telegram (Long-Polling, nur ausgehende Verbindungen), Gemini-Batches, Review |
 | `stashbot-web.service` | Web-App auf `127.0.0.1:8470` |
 | `stashbot-backup.timer` | tägliches Backup um 02:30 (siehe Abschnitt 9) |
+| `stashbot-offsite.service` | danach verschlüsselte Kopie mit restic nach Google Cloud Storage bzw. auf eine Platte (nur wenn eingerichtet) |
 
 Beide Dienste laufen mit `ProtectSystem=strict` und dürfen nur in `/opt/stashbot/data` schreiben.
 Weitere Härtung: kein Swap (`MemorySwapMax=0`), keine Core-Dumps (`LimitCORE=0`), keine
@@ -612,7 +613,8 @@ das nächste `update.sh --config` den Test-Token auf den Server.
 
 Die Datenbanken werden im laufenden Betrieb konsistent kopiert (`sqlite3 .backup`) und auf
 Integrität geprüft. Unveränderte Dateien sind per Hardlink mit dem Vortag verbunden, deshalb
-kosten 14 Tage kaum mehr Platz als einer.
+kosten 14 Tage kaum mehr Platz als einer. `/var/backups/stashbot/latest/` zeigt immer auf den
+neuesten Stand (ebenfalls Hardlinks); von dort holt sich das externe Backup die Daten.
 
 ```bash
 sudo systemctl start stashbot-backup          # Backup sofort
@@ -623,20 +625,120 @@ journalctl -u stashbot-backup -n 5            # letztes Ergebnis
 ### 9.2 Externes Backup (wichtig)
 
 Das lokale Backup schützt vor Fehlern und kaputten Dateien, **nicht** vor dem Verlust der
-Festplatte. Kopiere den neuesten Stand regelmäßig vom Server weg, und zwar **verschlüsselt**, denn
-`finance/`, `calendar/` und `config.toml` sind Klartext. Empfehlung: [restic](https://restic.net)
-auf eine externe Platte oder in einen Cloud-Speicher.
+Festplatte. Deshalb kopiert `stashbot-offsite.service` nach jedem erfolgreichen lokalen Backup
+den neuesten Stand mit [restic](https://restic.net) weg:
+
+- **Google Cloud Storage** (Ziel `gcs`) – außer Haus, kostet bei ein paar GB nur Cent-Beträge;
+- **externe Platte** (Ziel `usb`) – zusätzlich, falls einmal kein Zugriff auf Google besteht.
+
+restic **verschlüsselt auf dem Server**. Google und die Platte sehen nur Chiffrat. Alle Ziele
+nutzen ein gemeinsames restic-Passwort. Es liegt nur auf dem Server
+(`/etc/stashbot/offsite/restic.password`, root 0600) und muss zusätzlich **offline**
+aufbewahrt werden. Ohne dieses Passwort lässt sich nichts wiederherstellen. Aufbewahrt werden
+7 Tages-, 5 Wochen- und 12 Monatsstände; sonntags räumt restic auf (`prune`) und prüft das
+Repository (`check`). Der Dienst läuft als root, damit der Bot-Nutzer weder Passwort noch
+Google-Schlüssel lesen und die Kopien nicht löschen kann.
 
 ```bash
 sudo apt install restic
-sudo restic init --repo /media/usb/stashbot-restic          # einmalig, Passwort gut aufheben
-sudo restic --repo /media/usb/stashbot-restic backup \
-  "$(sudo ls -d /var/backups/stashbot/20* | tail -n 1)"
+```
+
+#### Google Cloud Storage einrichten
+
+Einmalig in der [Google Cloud Console](https://console.cloud.google.com), am einfachsten in der
+**Cloud Shell** (Symbol `>_` oben rechts). Ein Abrechnungskonto muss verknüpft sein. Das
+vorhandene Projekt (z. B. das für den Google Kalender) geht, ein eigenes ist sauberer.
+
+```bash
+PROJECT=dein-projekt-id
+BUCKET=stashbot-backup-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')   # weltweit eindeutig
+gcloud storage buckets create gs://$BUCKET --project=$PROJECT \
+  --location=europe-west3 --default-storage-class=STANDARD \
+  --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=30d
+gcloud iam service-accounts create stashbot-backup --project=$PROJECT \
+  --display-name="StashBot Backup"
+SA=stashbot-backup@$PROJECT.iam.gserviceaccount.com
+gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
+  --member=serviceAccount:$SA --role=roles/storage.objectAdmin
+gcloud iam service-accounts keys create gcs-key.json --iam-account=$SA
+echo "Bucket: $BUCKET"
+```
+
+- **Standort Frankfurt** (`europe-west3`), Klasse **Standard**. Nearline/Coldline lohnen sich
+  nicht, weil sie Mindestspeicherdauer und Abrufgebühren haben und restic alte Stände löscht.
+- **Soft Delete 30 Tage:** Gelöschte Dateien bleiben 30 Tage wiederherstellbar, auch wenn
+  jemand mit dem Schlüssel des Servers die Kopien löscht.
+- **Das Dienstkonto darf nur diesen Bucket** (Rolle „Storage Object Admin“ am Bucket, nicht am
+  Projekt).
+
+`gcs-key.json` herunterladen (Cloud Shell: ⋮ → Herunterladen), auf den Server kopieren und
+dann einrichten:
+
+```bash
+scp gcs-key.json server:/tmp/
+sudo bash /opt/stashbot/deploy/offsite-setup.sh gcs gs:<BUCKET>:/stashbot /tmp/gcs-key.json
+shred -u /tmp/gcs-key.json                     # Kopie löschen, der Server hat seine eigene
+```
+
+Das Skript legt `/etc/stashbot/offsite/gcs.env` an, erzeugt beim ersten Mal das
+restic-Passwort, **zeigt es einmal an** (jetzt aufschreiben bzw. in den Passwort-Manager) und
+richtet das Repository ein. Die heruntergeladene Schlüsseldatei auch auf dem eigenen Rechner
+und in der Cloud Shell löschen (`rm gcs-key.json`).
+
+#### Externe Platte einrichten
+
+Die Platte braucht ein Linux-Dateisystem (z. B. ext4; restic verschlüsselt selbst, LUKS ist
+nicht nötig). Sie wird unter `/mnt/stashbot-backup` eingehängt, nur dort darf der Dienst
+schreiben. Mit `x-systemd.automount` wird sie bei Bedarf eingehängt; fehlt sie, startet der
+Server trotzdem (`nofail`).
+
+```bash
+lsblk -f                                        # Partition finden, z. B. sdb1
+sudo mkfs.ext4 -L stashbot-backup /dev/sdb1     # LÖSCHT die Platte – nur bei einer neuen
+sudo mkdir -p /mnt/stashbot-backup
+echo 'LABEL=stashbot-backup /mnt/stashbot-backup ext4 nofail,noatime,x-systemd.automount,x-systemd.idle-timeout=10min 0 2' \
+  | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload
+sudo bash /opt/stashbot/deploy/offsite-setup.sh usb /mnt/stashbot-backup/restic
+```
+
+Ist die Platte beim Backup nicht angeschlossen, wird sie übersprungen (kein Fehler). Willst du
+sie nur gelegentlich anstecken, setze in der `config.toml` eine längere Grenze, z. B.
+`backup.target_max_age_hours = { usb = 336 }` (14 Tage). Nach dem Anstecken holst du das
+Backup sofort nach: `sudo systemctl start stashbot-offsite`.
+
+#### Testen und prüfen
+
+```bash
+sudo systemctl start stashbot-backup            # lokales Backup, danach automatisch offsite
+journalctl -u stashbot-offsite -n 20            # Ergebnis je Ziel
+sudo bash -c 'set -a; . /etc/stashbot/offsite/gcs.env; restic snapshots'
+```
+
+Danach die Ziele in der `config.toml` als erwartet eintragen, damit der Bot warnt, falls eines
+ausbleibt, und die Config übernehmen (`sudo bash deploy/update.sh --config`):
+
+```toml
+backup.expected = ["local", "gcs", "usb"]
 ```
 
 Den **Recovery-Key** des Vaults bewahrst du getrennt davon offline auf (Abschnitt 5).
 
-### 9.3 Wiederherstellen
+### 9.3 Backup-Überwachung
+
+Der Bot prüft stündlich, was die Backup-Skripte zuletzt gemeldet haben
+(`/opt/stashbot/data/backup-status/<ziel>.json`), und schreibt dir in Telegram:
+
+- **⚠️ Backup-Problem**, wenn ein Lauf fehlgeschlagen ist, das letzte erfolgreiche Backup eines
+  Ziels älter als `backup.max_age_hours` (Standard 48 h) ist oder sich ein erwartetes Ziel nicht
+  meldet. Solange das Problem besteht, erinnert er einmal am Tag;
+- **✅ Backup wieder in Ordnung**, sobald es wieder läuft.
+
+Die Meldung nennt nur Ziel, Zeitpunkt und Grund (z. B. „restic backup fehlgeschlagen“) und das
+passende `journalctl`-Kommando. Den Stand aller Ziele zeigt auch die Status-Seite der Web-App.
+Abschalten: `backup.monitor = false`.
+
+### 9.4 Wiederherstellen
 
 ```bash
 sudo systemctl stop stashbot-bot stashbot-web
@@ -651,6 +753,21 @@ sudo systemctl start stashbot-bot stashbot-web
 
 Bei einem neuen Server installierst du zuerst mit `deploy/install.sh` (die `config.toml` aus dem
 Backup in die Arbeitskopie legen) und spielst danach `data/` wie oben zurück.
+
+**Aus dem externen Backup** (Server oder Platte verloren): restic installieren, das
+restic-Passwort aus deiner Offline-Kopie in eine Datei schreiben und den Stand zurückholen.
+Für Google brauchst du einen neuen Schlüssel des Dienstkontos (`gcloud iam service-accounts keys
+create …` wie oben).
+
+```bash
+export RESTIC_PASSWORD_FILE=/root/restic.password
+export RESTIC_REPOSITORY=gs:<BUCKET>:/stashbot GOOGLE_PROJECT_ID=<projekt> \
+       GOOGLE_APPLICATION_CREDENTIALS=/root/gcs-key.json      # oder: /mnt/stashbot-backup/restic
+sudo -E restic snapshots
+sudo -E restic restore latest --target /var/backups/stashbot/restore
+# Der Stand liegt dann unter /var/backups/stashbot/restore/var/backups/stashbot/latest/
+# → als STAND wie oben zurückspielen.
+```
 
 **Probe-Wiederherstellung** (einmal im Quartal empfohlen, ohne den Betrieb zu stören):
 

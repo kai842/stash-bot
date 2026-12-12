@@ -16,6 +16,7 @@ from starlette.datastructures import FormData, UploadFile
 from starlette.responses import FileResponse, Response
 
 from stashbot.ai.usage import UsageRecorder, by_module, combine, usage_label
+from stashbot.backup_monitor import describe, evaluate
 from stashbot.core.mime import sniff_mime
 from stashbot.core.money import AmountError, parse_amount
 from stashbot.modules.finance.files import UnsafePathError, sha256_hex
@@ -502,6 +503,17 @@ async def status(request: Request) -> HTMLResponse:
         from stashbot.modules.calendar.cli import status_text
 
         calendar = {"counts": await data.calendar_counts(), "google": status_text(web.settings)}
+    now = web.clock.now()
+    tz = web.settings.storage.tz
+    backups = [
+        {
+            "target": s.target,
+            "ok": s.problem is None,
+            "text": describe(s, now),
+            "at": s.at.astimezone(tz).strftime("%d.%m.%Y %H:%M") if s.at else "–",
+        }
+        for s in evaluate(web.settings, now)
+    ]
     return render(
         request,
         "finance/status.html",
@@ -518,6 +530,8 @@ async def status(request: Request) -> HTMLResponse:
         by_module=by_module(summary.total),
         by_purpose=[(usage_label(k), t) for k, t in sorted(summary.total.items())],
         calendar=calendar,
+        backups=backups,
+        backup_monitor=web.settings.backup.monitor,
         model=web.settings.ai.model,
         price_known=(web.settings.ai.model or "") in web.settings.ai.prices,
         pending_deletions=pending_deletions,

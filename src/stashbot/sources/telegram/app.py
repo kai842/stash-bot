@@ -21,6 +21,7 @@ from telegram.ext import (
     filters,
 )
 
+from stashbot.backup_monitor import BackupMonitor
 from stashbot.clock import Clock, SystemClock
 from stashbot.config import Settings
 from stashbot.core.access import AccessControl
@@ -90,6 +91,7 @@ class BotRuntime:
         self.collector: AlbumCollector | None = None
         self.bot_messages: BotMessageStore | None = None
         self.email: EmailPoller | None = None
+        self.backup: BackupMonitor | None = None
 
     # --- lifecycle -----------------------------------------------------------------------------
 
@@ -121,6 +123,7 @@ class BotRuntime:
         self.dispatcher = Dispatcher(modules, ctx)
         await self.dispatcher.setup()
         self.email = build_poller(settings, self.dispatcher)
+        self.backup = BackupMonitor(settings, self.db, self.clock, ctx.messenger)
         self.collector = AlbumCollector(self.dispatcher.handle_item)
 
         self._register_handlers(app)
@@ -252,6 +255,7 @@ class BotRuntime:
         tz = ZoneInfo(self.settings.storage.timezone)
         runner = JobRunner(JobRunStore(self.db, self.clock), self.clock, tz)
         specs = self.dispatcher.jobs() + (self.email.jobs() if self.email is not None else [])
+        specs += self.backup.jobs() if self.backup is not None else []
 
         def callback_for(spec: JobSpec) -> Any:
             async def _run(_: JobCallback) -> None:
