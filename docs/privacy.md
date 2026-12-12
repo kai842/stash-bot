@@ -15,7 +15,8 @@ genutzt; andere Personen können sich nicht anmelden.
   Kalendern des angemeldeten Kontos.
 - **Zweck:** Termine, die der Nutzer vorher im Telegram-Review bestätigt hat, im eigenen Google
   Kalender anlegen und auf Wunsch wieder löschen (Rückgängig).
-- StashBot liest keine bestehenden Termine aus und greift auf keine fremden Kalender zu.
+- StashBot liest keine anderen Termine aus (nur die selbst angelegten) und greift auf keine
+  fremden Kalender zu.
 
 ## Speicherung und Weitergabe
 
