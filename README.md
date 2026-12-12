@@ -360,9 +360,12 @@ Analyse (z. B. „nur der Elternabend“).
      „In Produktion“**. Im Status „Test“ verfällt die Anmeldung nach 7 Tagen.
      Als Testnutzer die Adresse genau so eintragen, wie Google das Konto führt (bei alten Konten
      oft `@googlemail.com` statt `@gmail.com`).
-     **Zwischenlösung (Stand 2026-12):** Bei vielen privaten Projekten bleibt „App
-     veröffentlichen“ grau, obwohl das Branding vollständig ist (bekannter Google-Fehler). Dann
-     im Status „Test“ weitermachen: Nach 7 Tagen meldet der Bot einmal „⚠️ Google-Zugang
+     „App veröffentlichen“ verlangt im Branding eine **Startseite** und eine
+     **Datenschutzerklärung** samt autorisierter Domain. Dafür liegen `docs/index.md` und
+     `docs/privacy.md` im Repo (GitHub Pages): `https://kai842.github.io/stash-bot/` und
+     `https://kai842.github.io/stash-bot/privacy.html`, Authorised domain `kai842.github.io`.
+     **Zwischenlösung**, solange „App veröffentlichen“ grau bleibt: im Status „Test“
+     weitermachen: Nach 7 Tagen meldet der Bot einmal „⚠️ Google-Zugang
      abgelaufen oder widerrufen“, du führst `sudo stashbot-admin calendar auth` aus, und
      bestätigte Termine werden nachgetragen – nichts geht verloren. Ab und zu prüfen, ob der Knopf wieder geht;
      danach veröffentlichen und einmal neu anmelden.
@@ -732,7 +735,7 @@ Die Logs enthalten keine Inhalte, keine Secrets und beim Vault nur Item-IDs.
 | Vault-Upload lehnt Dateien ab | Telegram-Bots dürfen höchstens 20 MB herunterladen |
 | Belege werden nicht analysiert | `/usage` und Statusseite. Ist der Gemini-Key gesetzt und das Projekt im Paid Tier? `/analyze now` testet sofort |
 | Termine kommen nicht in Google | `sudo stashbot-admin calendar status`. „nicht angemeldet“ oder „abgelaufen“ → `sudo stashbot-admin calendar auth`. Statusseite zeigt, wie viele Termine warten |
-| Alle 7 Tage „⚠️ Google-Zugang abgelaufen oder widerrufen“ | App steht bei Google auf „Test“ (Zwischenlösung, Abschnitt „Termine einrichten“): `sudo stashbot-admin calendar auth`. Dauerhaft: „App veröffentlichen“, sobald Google es zulässt |
+| Alle 7 Tage „⚠️ Google-Zugang abgelaufen oder widerrufen“ | App steht bei Google auf „Test“ (Abschnitt „Termine einrichten“): `sudo stashbot-admin calendar auth`. Dauerhaft: Startseite + Datenschutz im Branding eintragen, „App veröffentlichen“, einmal neu anmelden |
 | `calendar auth`: „kein Refresh-Token“ | Unter myaccount.google.com/permissions „StashBot“ entfernen und erneut anmelden |
 | Anmeldung läuft nach 7 Tagen ab | Die App steht in der Cloud Console noch auf „Test“: auf „In Produktion“ stellen, neu anmelden |
 | Mails kommen nicht an | `sudo stashbot-admin email test`. „Anmeldung abgelehnt“ → App-Passwort neu erstellen und eintragen. `check-config` zeigt fehlende Werte |
