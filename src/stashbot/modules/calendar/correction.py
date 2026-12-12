@@ -113,7 +113,7 @@ _PATCH_SCHEMA: dict[str, Any] = {
     "properties": {
         "ref": {"type": "integer"},
         "title": _nullable({"type": "string"}),
-        "date": _nullable({"type": "string", "format": "date"}),
+        "date": _nullable({"type": "string", "description": "YYYY-MM-DD"}),
         "start_time": _nullable(_TIME),
         "end_time": _nullable(_TIME),
         "all_day": _nullable({"type": "boolean"}),
@@ -138,7 +138,7 @@ _NEW_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "title": {"type": "string"},
-        "date": {"type": "string", "format": "date"},
+        "date": {"type": "string", "description": "YYYY-MM-DD"},
         "start_time": _nullable(_TIME),
         "end_time": _nullable(_TIME),
         "location": _nullable({"type": "string"}),
@@ -149,8 +149,8 @@ _NEW_SCHEMA: dict[str, Any] = {
 CORRECTION_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "patches": {"type": "array", "items": _PATCH_SCHEMA, "maxItems": MAX_PATCHES},
-        "add": {"type": "array", "items": _NEW_SCHEMA, "maxItems": MAX_ADD},
+        "patches": {"type": "array", "items": _PATCH_SCHEMA},
+        "add": {"type": "array", "items": _NEW_SCHEMA},
         "message": _nullable({"type": "string"}),
     },
     "required": ["patches", "add", "message"],

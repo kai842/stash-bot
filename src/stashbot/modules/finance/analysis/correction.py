@@ -109,7 +109,7 @@ _PATCH_SCHEMA: dict[str, Any] = {
         "category_name": _nullable({"type": "string"}),
         "merchant_or_party": _nullable({"type": "string"}),
         "short_title": _nullable({"type": "string"}),
-        "transaction_date": _nullable({"type": "string", "format": "date"}),
+        "transaction_date": _nullable({"type": "string", "description": "YYYY-MM-DD"}),
         "notes_append": _nullable({"type": "string"}),
         "keep_file": _nullable({"type": "boolean"}),
     },
@@ -133,7 +133,7 @@ _PATCH_SCHEMA["properties"]["type"]["enum"] = ["expense", "income", None]
 CORRECTION_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "patches": {"type": "array", "items": _PATCH_SCHEMA, "maxItems": MAX_PATCHES},
+        "patches": {"type": "array", "items": _PATCH_SCHEMA},
         "message": _nullable({"type": "string"}),
     },
     "required": ["patches", "message"],

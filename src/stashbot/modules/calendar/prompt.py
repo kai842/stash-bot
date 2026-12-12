@@ -10,7 +10,7 @@ import json
 from datetime import date
 from typing import Any
 
-from stashbot.modules.calendar.models import MAX_EVENTS, CalInput
+from stashbot.modules.calendar.models import CalInput
 
 WEEKDAY_NAMES = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 
@@ -49,8 +49,8 @@ EVENT_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "title": _nullable({"type": "string", "description": "German, max 80 chars"}),
-        "day": _nullable({"type": "integer", "minimum": 1, "maximum": 31}),
-        "month": _nullable({"type": "integer", "minimum": 1, "maximum": 12}),
+        "day": _nullable({"type": "integer", "description": "1-31"}),
+        "month": _nullable({"type": "integer", "description": "1-12"}),
         "year": _nullable({"type": "integer", "description": "only if printed"}),
         "relative": _nullable(
             {"type": "string", "description": 'verbatim, e.g. "nächsten Dienstag"'}
@@ -67,7 +67,7 @@ EVENT_JSON_SCHEMA: dict[str, Any] = {
             }
         ),
         "source_text": _nullable({"type": "string"}),
-        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "confidence": {"type": "number", "description": "0..1"},
     },
     "required": [
         "title",
@@ -90,7 +90,7 @@ EVENT_JSON_SCHEMA: dict[str, Any] = {
 EXTRACTION_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "events": {"type": "array", "items": EVENT_JSON_SCHEMA, "maxItems": MAX_EVENTS},
+        "events": {"type": "array", "items": EVENT_JSON_SCHEMA},
         "has_marks": {"type": "boolean"},
         "warning": _nullable({"type": "string"}),
     },
