@@ -13,6 +13,7 @@ import pytest
 from pydantic import SecretStr
 
 from stashbot.ai.client import LLMRequest, LLMResponse, Usage
+from stashbot.ai.runner import AnalysisReport
 from stashbot.clock import FrozenClock
 from stashbot.config import AISettings, Settings, StorageSettings, TelegramSettings
 from stashbot.core.db import Database
@@ -326,12 +327,40 @@ async def test_duplicate_hint_between_open_receipts(env: Env) -> None:
     assert "⚠️ <b>Mögliches Duplikat:</b> #2 (offen) · 10.12.2026 · dm-drogerie markt" in c1.text
     assert "Mögliches Duplikat:</b> #1 (offen) · 08.12.2026 · dm" in c2.text
     assert "Mögliches Duplikat" not in c3.text and "Mögliches Duplikat" not in c4.text
-    # Discarding #2 drops the hint on #1 the next time its card is drawn.
+    # Discarding #2 drops the hint on #1 right away.
     await env.press(f"fr:d:{r2}", await env.card_id(r2))
     await env.press(f"fr:x:{r2}", await env.card_id(r2))
-    card = await env.card_id(r1)
-    await env.press(f"fr:k:{r1}", card)
-    assert "Mögliches Duplikat" not in env.text_of(card)
+    assert "Mögliches Duplikat" not in env.text_of(await env.card_id(r1))
+
+
+async def test_duplicate_hints_follow_changes_of_the_other_receipt(env: Env) -> None:
+    r1 = await env.analysed()
+    r2 = await env.analysed(amount_cents=None)
+    r3 = await env.analysed()
+    await env.command("review")
+    c1, c3 = await env.card_id(r1), await env.card_id(r3)
+    assert "#3 (offen)" in env.text_of(c1) and "#2" not in env.text_of(c1)
+    # Entering the missing amount of #2 makes it a match: #1 and #3 are redrawn at once.
+    await env.reply("14,50", BotMessageRef("finance", "review_card", r2))
+    assert "#2 (offen)" in env.text_of(c1) and "#2 (offen)" in env.text_of(c3)
+    # Booking #1 turns its entry on the other cards into the booking.
+    await env.press(f"fr:ok:{r1}", c1)
+    assert "Buchung 1 · 08.12.2026" in env.text_of(c3) and "#1 (offen)" not in env.text_of(c3)
+    # A correction that moves #3 away (other amount) clears #2's hint on it.
+    await env.reply("#3 9,99", BotMessageRef("finance", "review_card", r3), message_id=91)
+    text2 = env.text_of(await env.card_id(r2))
+    assert "#3" not in text2 and "Buchung 1" in text2
+
+
+async def test_duplicate_hint_after_batch_result(env: Env) -> None:
+    # Before 09:00 (no new round starts): a batch result that matches an open card updates it.
+    env.clock.set(datetime(2026, 12, 9, 6, 30, tzinfo=UTC))
+    r1 = await env.analysed()
+    await env.command("review")
+    c1 = await env.card_id(r1)
+    r2 = await env.analysed()  # analysed by the batch, no card yet
+    await env.finance._after_analysis(AnalysisReport(analysed=[r2]))
+    assert f"Mögliches Duplikat:</b> Beleg {r2} (offen)" in env.text_of(c1)
 
 
 async def test_duplicate_hint_for_booked_transaction(env: Env) -> None:

@@ -545,7 +545,9 @@ entschlüsselt die Web-App die Metadaten im RAM, um sie zu sortieren und anzuzei
     Buchungsdatum (ohne Belegdatum zählt das lokale Eingangsdatum), zeigt die Karte
     „⚠️ Mögliches Duplikat: Buchung 12 · 08.12.2026 · REWE“ bzw. „#3 (offen) · …“ (höchstens drei,
     gleicher Händler zuerst). Typischer Fall: fotografierter Bon und später weitergeleitete
-    Rechnung. Es ist nur ein Hinweis, der User entscheidet (`✅` oder `🗑️`).
+    Rechnung. Es ist nur ein Hinweis, der User entscheidet (`✅` oder `🗑️`). Ändert sich ein
+    Beleg (Betrag, Datum, Typ, gebucht, verworfen, Korrektur, Batch-Ergebnis), werden die Karten
+    der betroffenen anderen Belege sofort neu gezeichnet (Abgleich mit altem und neuem Zustand).
   - Kommt der Batch nach 09:00, schickt der Bot die Review-Nachrichten **sofort nach der
     Ingestion** (Flag `review_due` in `job_runs`). `/review` geht jederzeit manuell.
   - **Umsetzung (M5):**

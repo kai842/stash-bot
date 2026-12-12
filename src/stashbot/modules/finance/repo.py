@@ -323,11 +323,11 @@ class FinanceRepo:
         return None if row is None else _receipt(row)
 
     async def possible_duplicates(
-        self, receipt: Receipt, *, on: date, currency: str
+        self, receipt: Receipt, *, on: date, currency: str, limit: int | None = MAX_DUPLICATES
     ) -> list[PossibleDuplicate]:
         """Bookings and other open receipts with the same type, amount and currency within
         ±``DUPLICATE_WINDOW_DAYS`` of ``on``; the same merchant ranks first, then the closest
-        date. Nothing without an amount."""
+        date. Nothing without an amount; ``limit=None`` returns every match."""
         if receipt.amount_cents is None:
             return []
         lo = (on - timedelta(days=DUPLICATE_WINDOW_DAYS)).isoformat()
@@ -386,7 +386,7 @@ class FinanceRepo:
                 return DUPLICATE_WINDOW_DAYS + 1
 
         found.sort(key=lambda d: (not d.same_merchant, distance(d), d.kind, d.id))
-        return found[:MAX_DUPLICATES]
+        return found if limit is None else found[:limit]
 
     # --- attachments ---------------------------------------------------------------------------
 

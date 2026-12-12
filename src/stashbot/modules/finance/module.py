@@ -563,6 +563,8 @@ class FinanceModule(BaseModule):
         await self.refresh_intake_cards(report.touched + report.retrying)
         for receipt_id in report.touched + report.retrying:
             await self.review_flow.refresh(receipt_id)
+        for receipt_id in report.touched:
+            await self.review_flow.refresh_related(await self.repo.receipt(receipt_id))
         jobs = JobRunStore(self.ctx.db, self.ctx.clock)
         run = await jobs.get(REVIEW_JOB)
         due = bool(run and run.payload.get("review_due"))

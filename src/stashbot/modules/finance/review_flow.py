@@ -23,8 +23,8 @@ from stashbot.modules.finance import review_cards
 from stashbot.modules.finance.analysis.correction import ReceiptPatch, draft
 from stashbot.modules.finance.analysis.service import AnalysisError
 from stashbot.modules.finance.ledger import AmountMissingError, NotReviewableError
-from stashbot.modules.finance.models import REVIEWABLE, AppliesTo, Receipt
-from stashbot.modules.finance.repo import CategoryNameError
+from stashbot.modules.finance.models import REVIEWABLE, AppliesTo, PossibleDuplicate, Receipt
+from stashbot.modules.finance.repo import MAX_DUPLICATES, CategoryNameError
 from stashbot.modules.finance.review import leading_refs, strip_refs
 
 if TYPE_CHECKING:
@@ -80,15 +80,7 @@ class ReviewFlow:
         repo = self._m.repo
         category = await repo.category(receipt.category_id)
         keep = receipt.keep_file(category)
-        duplicates = (
-            await repo.possible_duplicates(
-                receipt,
-                on=self._m.ledger.booking_date(receipt),
-                currency=receipt.currency or self._ctx.settings.finance.default_currency,
-            )
-            if receipt.status in REVIEWABLE
-            else []
-        )
+        duplicates = await self._duplicates(receipt) if receipt.status in REVIEWABLE else []
         text = review_cards.render_text(
             receipt,
             category,
@@ -105,6 +97,32 @@ class ReviewFlow:
             categories = await repo.categories(tx_type=receipt.type)
             return text, review_cards.category_keyboard(receipt, categories, page)
         return text, review_cards.card_keyboard(receipt, category, keep_file=keep)
+
+    async def _duplicates(
+        self, receipt: Receipt, *, limit: int | None = MAX_DUPLICATES
+    ) -> list[PossibleDuplicate]:
+        return await self._m.repo.possible_duplicates(
+            receipt,
+            on=self._m.ledger.booking_date(receipt),
+            currency=receipt.currency or self._ctx.settings.finance.default_currency,
+            limit=limit,
+        )
+
+    async def refresh_related(self, *states: Receipt | None) -> None:
+        """Redraw the review cards whose duplicate hint may point to these receipts.
+
+        Pass the state before *and* after a change (amount, date, type, booked, discarded): the
+        hint is symmetric, so the open receipts matching either state are the affected ones.
+        """
+        own = {s.id for s in states if s is not None}
+        related: set[int] = set()
+        for state in states:
+            if state is not None:
+                related.update(
+                    d.id for d in await self._duplicates(state, limit=None) if d.kind == "receipt"
+                )
+        for receipt_id in sorted(related - own):
+            await self.refresh(receipt_id)
 
     async def send_card(
         self,
@@ -163,6 +181,7 @@ class ReviewFlow:
         await self._m.refresh_intake_cards([receipt.id])
         await self.refresh(receipt.id)
         fresh = await self._m.repo.receipt(receipt.id)
+        await self.refresh_related(receipt, fresh)
         await self.refresh_footer(fresh.review_round_id if fresh else receipt.review_round_id)
 
     # --- rounds --------------------------------------------------------------------------------
@@ -413,7 +432,7 @@ class ReviewFlow:
                 text, keyboard = review_cards.confirm_all_prompt(round_.id, stats)
                 await messenger.edit_text(event.chat_id, event.message_id, text, keyboard=keyboard)
             return
-        booked: list[int] = []
+        booked: list[Receipt] = []
         for receipt in await reviews.receipts(round_.id):
             if receipt.status not in REVIEWABLE or receipt.amount_cents is None:
                 continue
@@ -421,9 +440,10 @@ class ReviewFlow:
                 await self._m.ledger.confirm(receipt.id)
             except (NotReviewableError, AmountMissingError):
                 continue
-            booked.append(receipt.id)
+            booked.append(receipt)
             await self._m.refresh_intake_cards([receipt.id])
             await self.refresh(receipt.id)
+        await self.refresh_related(*booked)
         await messenger.answer_callback(event.callback_id, f"✅ {len(booked)} gebucht.")
         await self.refresh_footer(round_.id, note=f"✅ {len(booked)} gebucht.")
 
@@ -480,6 +500,7 @@ class ReviewFlow:
             if patches is None:
                 return
         by_ref = {self._ref(r): r for r in usable}
+        by_id = {r.id: r for r in usable}
         changed: dict[int, list[str]] = {}
         for patch in patches:
             target = by_ref.get(patch.ref) or (usable[0] if len(usable) == 1 else None)
@@ -498,6 +519,7 @@ class ReviewFlow:
             return
         for receipt_id, labels in changed.items():
             await self._resend(receipt_id, item.chat_id, reply_to, "Geändert: " + ", ".join(labels))
+            await self.refresh_related(by_id[receipt_id], await self._m.repo.receipt(receipt_id))
 
     @staticmethod
     def _ref(receipt: Receipt) -> int:
