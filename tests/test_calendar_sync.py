@@ -254,6 +254,8 @@ async def test_all_day_event_in_google(senv: SyncEnv) -> None:
     event = await senv.event(1)
     body = senv.google.events[event.google_event_id or ""]
     assert body["start"] == {"date": "2027-01-14"} and body["end"] == {"date": "2027-01-15"}
+    # default for all-day: 1 week before and the day before, each at 09:00
+    assert [r["minutes"] for r in body["reminders"]["overrides"]] == [9540, 900]
 
 
 async def test_409_counts_as_success_no_duplicate(senv: SyncEnv) -> None:

@@ -108,7 +108,8 @@ def test_calendar_settings_defaults_and_secret() -> None:
     settings = Settings(calendar={"client_id": "", "client_secret": "s3cr3t-value"})
     cal = settings.calendar
     assert cal.client_id is None and cal.calendar_id == "primary"
-    assert cal.reminders_minutes == [10080, 1440, 60] == cal.all_day_reminders_minutes
+    assert cal.reminders_minutes == [10080, 1440, 60]
+    assert cal.all_day_reminders_minutes == [9540, 900]
     assert cal.default_duration_minutes == 60
     assert "s3cr3t-value" in settings.secret_values()
     assert "s3cr3t-value" not in repr(settings)

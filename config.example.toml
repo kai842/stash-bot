@@ -87,8 +87,9 @@ calendar.calendar_id = "primary"
 calendar.default_duration_minutes = 60
 # Erinnerungen in Minuten vorher (höchstens 5, je 0–40320): 1 Woche, 1 Tag, 1 Stunde.
 calendar.reminders_minutes = [10080, 1440, 60]
-# Ganztägige Termine zählen ab 00:00 des Tages: 60 = 23:00 am Vorabend.
-calendar.all_day_reminders_minutes = [10080, 1440, 60]
+# Ganztägige Termine zählen ab 00:00 des Tages: 9540 = 1 Woche vorher um 9:00,
+# 900 = am Vortag um 9:00 (60 wäre 23:00 am Vorabend; später als 00:00 geht nicht).
+calendar.all_day_reminders_minutes = [9540, 900]
 
 # ── E-Mail-Eingang ──────────────────────────────────────────────────────────────────────
 # Abruf per IMAP (Port 993, TLS); jede Mail erscheint in Telegram als „wohin damit?“.

@@ -28,7 +28,7 @@
 | E-K3 | Welcher Kalender / Scope? | **Hauptkalender des Users** (`calendar_id = "primary"`), StashBot handelt als der User; Scope `calendar.events.owned` | Vom User so entschieden. `events.owned` = nur Termine in eigenen Kalendern, kein Lesen fremder Kalender. |
 | E-K4 | Mehrere Termine, aber **nichts markiert** | **Alle vorschlagen** mit Warnung „⚠️ Keine Markierung erkannt – nicht benötigte löschen“ | Nichts geht verloren; Löschen ist ein Tap. |
 | E-K5 | Uhrzeit ohne Ende | Ende = Start + `calendar.default_duration_minutes` (60), im Review änderbar | Google verlangt ein Ende. |
-| E-K6 | Erinnerungen | `calendar.reminders_minutes = [10080, 1440, 60]`, Methode `popup`. **Ganztägig:** Google rechnet ab 00:00 des Tages → „1 Stunde vorher“ = 23:00 am Vorabend. Eigene Liste `calendar.all_day_reminders_minutes` (Standard gleich) | Google erlaubt max. 5 Overrides, je 0–40320 min. |
+| E-K6 | Erinnerungen | `calendar.reminders_minutes = [10080, 1440, 60]`, Methode `popup`. **Ganztägig:** Google rechnet ab 00:00 des Tages → „1 Stunde vorher“ = 23:00 am Vorabend. Eigene Liste `calendar.all_day_reminders_minutes`, Standard `[9540, 900]` = 1 Woche vorher und Vortag je 9:00 (geändert nach K7-Probe) | Google erlaubt max. 5 Overrides, je 0–40320 min. |
 | E-K7 | Analyse-Zeitpunkt | Zusammen mit Finance im **06:00-Batch** (eigene Requests), Review **09:00** direkt nach den Finance-Karten; `/analyze now` analysiert auch Termine sofort | Ein Ablauf, gleiche Kostenlogik, Batch-Rabatt. |
 | E-K8 | Nach dem Anlegen | Karte zeigt „✅ Im Kalender“ + Link; **„↩️ Rückgängig“ 24 h lang** (löscht das Google-Event) | Fehlbestätigungen korrigierbar, ohne Google-UI. |
 
@@ -216,7 +216,7 @@ modules.enabled = ["vault", "finance", "calendar"]
 calendar.calendar_id = "primary"
 calendar.default_duration_minutes = 60
 calendar.reminders_minutes = [10080, 1440, 60]
-calendar.all_day_reminders_minutes = [10080, 1440, 60]
+calendar.all_day_reminders_minutes = [9540, 900]
 ```
 
 Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbunden: ja/nein“.

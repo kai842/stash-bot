@@ -157,6 +157,12 @@ def _default_reminders() -> list[int]:
     return [10080, 1440, 60]  # 1 week, 1 day, 1 hour
 
 
+def _default_all_day_reminders() -> list[int]:
+    # All-day events count from 00:00 of the day: 9540 = 7 days before at 09:00,
+    # 900 = the day before at 09:00. Google allows nothing later than 00:00 of the day.
+    return [9540, 900]
+
+
 class CalendarSettings(BaseModel):
     # OAuth client of type "Desktop app" (docs/plans/calendar.md §4.6); only needed for Google.
     client_id: str | None = None
@@ -164,8 +170,7 @@ class CalendarSettings(BaseModel):
     calendar_id: str = "primary"
     default_duration_minutes: int = Field(default=60, ge=5, le=24 * 60)
     reminders_minutes: list[int] = Field(default_factory=_default_reminders)
-    # All-day events count from 00:00 of the day: "1 hour before" = 23:00 the evening before.
-    all_day_reminders_minutes: list[int] = Field(default_factory=_default_reminders)
+    all_day_reminders_minutes: list[int] = Field(default_factory=_default_all_day_reminders)
 
     _normalize = field_validator("client_id", "client_secret", mode="before")(_empty_to_none)
 

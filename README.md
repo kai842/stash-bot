@@ -321,8 +321,9 @@ Kalender. Ohne Bestätigung landet nichts in Google.
 - **Ohne Uhrzeit = ganztägig.** Ohne Ende dauert ein Termin `calendar.default_duration_minutes`
   (60 Minuten); die Karte zeigt dann „(Ende geschätzt)“.
 - **Erinnerungen:** `calendar.reminders_minutes` (Standard 1 Woche, 1 Tag, 1 Stunde vorher),
-  für ganztägige Termine `calendar.all_day_reminders_minutes`. Google rechnet bei ganztägigen
-  Terminen ab 00:00: „1 Stunde vorher“ ist dort 23:00 am Vorabend.
+  für ganztägige Termine `calendar.all_day_reminders_minutes` (Standard 1 Woche vorher und am
+  Vortag, jeweils 9:00). Google rechnet bei ganztägigen Terminen ab 00:00 des Tages: 900 = Vortag
+  9:00, 60 = 23:00 am Vorabend; eine Erinnerung am Termintag selbst ist nicht möglich.
 - **Danach:** Die Karte zeigt „✅ Im Kalender.“ mit 🔗 Öffnen und 24 Stunden lang ↩️ Rückgängig
   (löscht den Termin wieder aus Google).
 
