@@ -120,7 +120,7 @@ class ExtractedEvent(BaseModel):
     end_time: str | None
     location: str | None         # ≤ 120
     notes: str | None            # ≤ 300
-    marked: bool                 # umkreist / unterstrichen / Textmarker / abgehakt
+    marked: bool                 # umkreist / unterstrichen / Textmarker / abgehakt / gezeigt
     mark_kind: Literal["circled","underlined","highlighted","checked","other"] | None
     source_text: str             # ≤ 200, wörtlicher Ausschnitt (für die Karte)
     confidence: float

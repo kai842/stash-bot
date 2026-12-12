@@ -6,8 +6,9 @@
 ## 1. Projektziel
 
 Privater, selbstgehosteter digitaler Eingang (Telegram und ein eigenes IMAP-Postfach) mit modularem
-Intake-Router. Module in v1: `vault` (verschlüsselte Privatablage, keine KI) und `finance`
-(Belege → Gemini-Batch → Review → Transaktionen). Dazu eine Web-App (FastAPI + Jinja2 + HTMX,
+Intake-Router. Module: `vault` (verschlüsselte Privatablage, keine KI), `finance`
+(Belege → Gemini-Batch → Review → Transaktionen) und `calendar` (Termine → Gemini → Review →
+Google Calendar). Dazu eine Web-App (FastAPI + Jinja2 + HTMX,
 PWA).
 
 ## 2. Harte Regeln
@@ -38,6 +39,9 @@ PWA).
 - Text höchstens 4096 Zeichen, Captions höchstens 1024 Zeichen.
 - Bot-API-Downloads höchstens 20 MB. `delete_message` funktioniert nur bis 48 h nach dem Senden.
 - `JobQueue.run_repeating` nie mit `first=0` aufrufen.
+- Gemini-Antwort-Schemas ohne `minimum`/`maximum`, `maxItems`/`minItems`, `format`, `pattern`,
+  `maxLength` (sonst 400 „too many states for serving“). Grenzen prüft Pydantic danach;
+  `tests/test_llm_schemas.py` wacht darüber.
 
 ## 4. Stack
 

@@ -12,11 +12,13 @@ er legt sie ab.
   Ohne Private-Modus führt kein Weg in den Vault, so gibt es keine Fehlzuordnungen.
 - **Finanzen:** Belege (Kassenbon, Rechnung, Flohmarkt-Foto). Einmal am Tag liest Gemini die
   Belege im Batch aus, um 09:00 bekommst du eine Review-Runde. Erst deine Bestätigung macht
-  daraus eine Buchung. Fehlt der Preis, fragt der Bot danach.
+  daraus eine Buchung. Fehlt der Preis, fragt der Bot danach. Sind mehrere Bons oder Posten zu
+  sehen, zählt nur ein markierter (umkreist, Textmarker, mit dem Finger gezeigt).
 - **Termine:** Foto, PDF oder Text mit Terminen (Elternbrief, Terminzettel, Einladung). Gemini
   liest alle Termine aus; stehen mehrere drauf, zählen nur die markierten (umkreist,
-  unterstrichen, abgehakt oder mit dem Finger bzw. einem Stift draufgezeigt). Im Review bestätigst du jeden Termin, erst dann trägt der Bot ihn in
-  deinen Google Kalender ein, mit Erinnerungen.
+  unterstrichen, abgehakt oder mit dem Finger bzw. einem Stift draufgezeigt). Im Review
+  bestätigst du jeden Termin, erst dann trägt der Bot ihn in deinen Google Kalender ein, mit
+  Erinnerungen.
 - **E-Mail-Eingang (optional):** Rechnungen an ein eigenes Bot-Postfach weiterleiten. Jede Mail
   erscheint in Telegram als „📧 Betreff – wohin damit?“ und läuft danach genau wie ein Foto.
   Der Bot liest nur dieses Postfach, schickt nie Mails und legt Mails nie im Vault ab.
@@ -319,8 +321,8 @@ Kalender. Ohne Bestätigung landet nichts in Google.
 
 - **Markierungen:** Stehen mehrere Termine auf dem Zettel und du hast welche umkreist,
   unterstrichen, markiert oder abgehakt, oder zeigst beim Fotografieren mit dem Finger, einem
-  Stift oder Gegenstand auf einen (Karte: „👉 gezeigt“), kommen nur diese ins Review. Ohne Markierung kommen alle
-  (mit Hinweis, falls es mehrere sind).
+  Stift oder Gegenstand auf einen (Karte: „👉 gezeigt“), kommen nur diese ins Review. Ohne
+  Markierung kommen alle (mit Hinweis, falls es mehrere sind).
 - **Review-Karte** `#T1`, `#T2` …: ✅ Übernehmen · ✏️ Titel · 📅 Datum · 🕐 Uhrzeit · ⏱ Ende ·
   📍 Ort · 🖼️ Quelle (Foto/PDF für 10 Minuten) · ➕ weiterer Termin · 🗑️ Löschen. Unter der
   Runde: „✅ Alle übernehmen“ (mit Rückfrage, Unvollständige werden übersprungen).

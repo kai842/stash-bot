@@ -770,6 +770,16 @@ Python validiert nachträglich: Ein Datum in der Zukunft oder älter als 2 Jahre
 Warnung. Ein Betrag von 0 erzeugt eine Warnung. Ein fehlender Betrag ist kein Fehler, sondern der Zustand „Preis fehlt“ (siehe §5.1). Hat der User den Typ vorgewählt, gewinnt seine
 Wahl.
 
+**Markierungen:** Sind mehrere Belege oder Posten zu sehen und ist genau einer hervorgehoben
+(umkreist, unterstrichen, Textmarker, abgehakt oder ein Finger/Stift/Gegenstand zeigt darauf),
+beziehen sich alle Felder nur darauf; `confidence_warning` nennt das. Bei mehreren oder unklaren
+Markierungen: Gesamtbetrag, niedrige `confidence`, Warnung. (Ergänzt 2026-12-12, nur im Prompt.)
+
+**Grenzen des Antwort-Schemas:** Gemini lehnt Schemas mit `minimum`/`maximum`, `maxItems`,
+`format` u. ä. ab („too many states for serving“), sobald sie verschachtelt sind. Grenzen prüft
+deshalb Pydantic nach der Antwort; `tests/test_llm_schemas.py` hält die Termin- und
+Korrektur-Schemas frei davon.
+
 **Prompt-Injection:** Text auf einem Beleg kann das Modell nicht dazu bringen, etwas auszuführen.
 Die Ausgabe ist durch das Schema eingeschränkt, und jedes Ergebnis geht erst ins Review.
 
