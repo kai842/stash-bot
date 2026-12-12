@@ -108,6 +108,19 @@ class Receipt:
 
 
 @dataclass(frozen=True)
+class PossibleDuplicate:
+    """A booking or an open receipt with the same type, amount and currency and a date close to
+    the reviewed receipt – shown as a hint on the review card, the user decides."""
+
+    kind: Literal["transaction", "receipt"]
+    id: int  # transaction id or receipt id
+    review_number: int | None  # open receipts only
+    transaction_date: str | None
+    merchant_or_party: str | None
+    same_merchant: bool
+
+
+@dataclass(frozen=True)
 class Attachment:
     id: int
     receipt_id: int | None

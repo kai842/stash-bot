@@ -69,6 +69,15 @@ class Ledger:
     def _local_date(self, iso: str) -> date:
         return from_iso(iso).astimezone(self._settings.storage.tz).date()
 
+    def booking_date(self, receipt: Receipt) -> date:
+        """The date a confirmation books: the receipt's date, else the local receive date."""
+        if receipt.transaction_date:
+            try:
+                return date.fromisoformat(receipt.transaction_date)
+            except ValueError:
+                pass
+        return self._local_date(receipt.received_at)
+
     async def _default_account(self) -> int | None:
         value = await self._db.fetch_value(
             "SELECT id FROM accounts WHERE is_default = 1 AND archived = 0 ORDER BY id LIMIT 1"
@@ -84,7 +93,7 @@ class Ledger:
         category = await self._repo.category(receipt.category_id)
         if category is not None and not category.fits(receipt.type):
             category = None  # e.g. type switched to income after an expense category
-        tx_date = receipt.transaction_date or self._local_date(receipt.received_at).isoformat()
+        tx_date = receipt.transaction_date or self.booking_date(receipt).isoformat()
         account = await self._default_account()
         now = to_iso(self._clock.now())
         marks = ",".join("?" for _ in REVIEWABLE)

@@ -5,7 +5,7 @@ import os
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,7 @@ from stashbot.core.module import CallbackEvent, CommandEvent
 from stashbot.modules.finance.ledger import AmountMissingError, NotReviewableError, title_for
 from stashbot.modules.finance.models import Receipt
 from stashbot.modules.finance.module import FinanceModule
+from stashbot.modules.finance.repo import same_merchant
 from stashbot.modules.finance.review import leading_refs, strip_refs
 from tests.fakes import (
     FakeAttachment,
@@ -303,6 +304,64 @@ async def test_new_round_renumbers_and_retires_old_cards(env: Env) -> None:
     first_round = 1
     answer = await env.press(f"fr:all:{first_round}", message_id=5)
     assert answer is not None and "abgelaufen" in answer
+
+
+# --- possible duplicates ---------------------------------------------------------------------
+
+
+def test_same_merchant() -> None:
+    assert same_merchant("REWE", "REWE Markt GmbH")
+    assert same_merchant("dm", "dm-drogerie markt")
+    assert same_merchant("Stadtwerke München", "SWM / Stadtwerke München GmbH")
+    assert not same_merchant("dm", "Edeka dm-Center")  # short names only match at the start
+    assert not same_merchant("REWE", None) and not same_merchant("", "REWE")
+
+
+async def test_duplicate_hint_between_open_receipts(env: Env) -> None:
+    r1 = await env.analysed()
+    r2 = await env.analysed(transaction_date="2026-12-10", merchant_or_party="dm-drogerie markt")
+    await env.analysed(amount_cents=1451)
+    await env.analysed(type="income")
+    _, c1, c2, c3, c4, _ = await env.command("review")
+    assert "⚠️ <b>Mögliches Duplikat:</b> #2 (offen) · 10.12.2026 · dm-drogerie markt" in c1.text
+    assert "Mögliches Duplikat:</b> #1 (offen) · 08.12.2026 · dm" in c2.text
+    assert "Mögliches Duplikat" not in c3.text and "Mögliches Duplikat" not in c4.text
+    # Discarding #2 drops the hint on #1 the next time its card is drawn.
+    await env.press(f"fr:d:{r2}", await env.card_id(r2))
+    await env.press(f"fr:x:{r2}", await env.card_id(r2))
+    card = await env.card_id(r1)
+    await env.press(f"fr:k:{r1}", card)
+    assert "Mögliches Duplikat" not in env.text_of(card)
+
+
+async def test_duplicate_hint_for_booked_transaction(env: Env) -> None:
+    booked = await env.analysed(merchant_or_party="REWE", short_title="Wocheneinkauf")
+    await env.finance.ledger.confirm(booked)
+    near = await env.analysed(merchant_or_party="REWE Markt GmbH", transaction_date="2026-12-11")
+    far = await env.analysed(merchant_or_party="REWE", transaction_date="2026-12-12")
+    no_date = await env.analysed(merchant_or_party="REWE", transaction_date=None)
+    usd = await env.analysed(currency="USD")
+    missing = await env.analysed(amount_cents=None)
+    await env.command("review")
+    text = {r: env.text_of(await env.card_id(r)) for r in (near, far, no_date, usd, missing)}
+    assert (
+        "Mögliches Duplikat:</b> " in text[near] and "Buchung 1 · 08.12.2026 · REWE" in text[near]
+    )
+    # far: 4 days after the booking, outside the window – but close to the other open ones.
+    assert "Buchung 1" not in text[far] and "#1 (offen)" in text[far]
+    # Without a date the receive date (09.12.) counts, like when booking.
+    assert "Buchung 1" in text[no_date]
+    assert "Mögliches Duplikat" not in text[usd] and "Mögliches Duplikat" not in text[missing]
+
+
+async def test_duplicate_hint_ranks_same_merchant_first(env: Env) -> None:
+    other = await env.analysed(merchant_or_party="Edeka", transaction_date="2026-12-08")
+    same = await env.analysed(merchant_or_party="dm", transaction_date="2026-12-10")
+    rid = await env.analysed()
+    hints = await env.finance.repo.possible_duplicates(
+        await env.receipt(rid), on=date(2026, 12, 8), currency="EUR"
+    )
+    assert [(h.id, h.same_merchant) for h in hints] == [(same, True), (other, False)]
 
 
 # --- card actions ----------------------------------------------------------------------------

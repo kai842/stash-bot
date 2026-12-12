@@ -540,6 +540,12 @@ entschlüsselt die Web-App die Metadaten im RAM, um sie zu sortieren und anzuzei
     Ist eine Kategorie unbekannt, folgt die Rückfrage `➕ „Urlaub“ anlegen?`. Danach wird die Karte
     neu gesendet. Bezieht sich die Anweisung auf mehrere Einträge (`#2 und #3`), liefert das
     Schema eine Liste von Patches.
+  - **Mögliches Duplikat** (seit 2026-12-12, ohne KI): Gibt es eine Buchung oder einen anderen
+    offenen Beleg mit gleichem Typ, Betrag und gleicher Währung höchstens 3 Tage vor oder nach dem
+    Buchungsdatum (ohne Belegdatum zählt das lokale Eingangsdatum), zeigt die Karte
+    „⚠️ Mögliches Duplikat: Buchung 12 · 08.12.2026 · REWE“ bzw. „#3 (offen) · …“ (höchstens drei,
+    gleicher Händler zuerst). Typischer Fall: fotografierter Bon und später weitergeleitete
+    Rechnung. Es ist nur ein Hinweis, der User entscheidet (`✅` oder `🗑️`).
   - Kommt der Batch nach 09:00, schickt der Bot die Review-Nachrichten **sofort nach der
     Ingestion** (Flag `review_due` in `job_runs`). `/review` geht jederzeit manuell.
   - **Umsetzung (M5):**

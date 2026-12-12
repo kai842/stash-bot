@@ -80,8 +80,22 @@ class ReviewFlow:
         repo = self._m.repo
         category = await repo.category(receipt.category_id)
         keep = receipt.keep_file(category)
+        duplicates = (
+            await repo.possible_duplicates(
+                receipt,
+                on=self._m.ledger.booking_date(receipt),
+                currency=receipt.currency or self._ctx.settings.finance.default_currency,
+            )
+            if receipt.status in REVIEWABLE
+            else []
+        )
         text = review_cards.render_text(
-            receipt, category, keep_file=keep, note=note, confirm_discard=view == "discard"
+            receipt,
+            category,
+            keep_file=keep,
+            note=note,
+            confirm_discard=view == "discard",
+            duplicates=duplicates,
         )
         if receipt.status not in REVIEWABLE:
             return text, None

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from datetime import date, timedelta
 from typing import Any
 
 import aiosqlite
@@ -9,16 +11,20 @@ import aiosqlite
 from stashbot.clock import Clock, to_iso
 from stashbot.core.db import Database
 from stashbot.modules.finance.models import (
+    REVIEWABLE,
     TRANSITIONS,
     AppliesTo,
     Attachment,
     Category,
+    PossibleDuplicate,
     Receipt,
     ReceiptKind,
     ReceiptStatus,
 )
 
 MAX_CATEGORY_NAME = 40
+DUPLICATE_WINDOW_DAYS = 3
+MAX_DUPLICATES = 3
 
 # Columns that callers may update through ``update_receipt`` (guards against typos/injection).
 RECEIPT_UPDATABLE = frozenset(
@@ -53,6 +59,19 @@ RECEIPT_UPDATABLE = frozenset(
         "transaction_id",
     }
 )
+
+
+def _merchant_key(value: str | None) -> str:
+    return re.sub(r"[\W_]+", "", (value or "").casefold())
+
+
+def same_merchant(a: str | None, b: str | None) -> bool:
+    """Loose match: "REWE" ~ "REWE Markt GmbH", "dm" ~ "dm-drogerie markt"."""
+    ka, kb = _merchant_key(a), _merchant_key(b)
+    if not ka or not kb:
+        return False
+    short, long_ = sorted((ka, kb), key=len)
+    return long_.startswith(short) if len(short) < 4 else short in long_
 
 
 class InvalidTransitionError(RuntimeError):
@@ -302,6 +321,72 @@ class FinanceRepo:
             (sha256, exclude_id),
         )
         return None if row is None else _receipt(row)
+
+    async def possible_duplicates(
+        self, receipt: Receipt, *, on: date, currency: str
+    ) -> list[PossibleDuplicate]:
+        """Bookings and other open receipts with the same type, amount and currency within
+        ±``DUPLICATE_WINDOW_DAYS`` of ``on``; the same merchant ranks first, then the closest
+        date. Nothing without an amount."""
+        if receipt.amount_cents is None:
+            return []
+        lo = (on - timedelta(days=DUPLICATE_WINDOW_DAYS)).isoformat()
+        hi = (on + timedelta(days=DUPLICATE_WINDOW_DAYS)).isoformat()
+        rows = await self.db.fetch_all(
+            "SELECT id, transaction_date, merchant_or_party FROM transactions"
+            " WHERE type = ? AND amount_cents = ? AND currency = ?"
+            " AND transaction_date BETWEEN ? AND ?"
+            " AND (source_receipt_id IS NULL OR source_receipt_id != ?)",
+            (receipt.type, receipt.amount_cents, currency, lo, hi, receipt.id),
+        )
+        found = [
+            PossibleDuplicate(
+                "transaction",
+                r["id"],
+                None,
+                r["transaction_date"],
+                r["merchant_or_party"],
+                same_merchant(receipt.merchant_or_party, r["merchant_or_party"]),
+            )
+            for r in rows
+        ]
+        marks = ",".join("?" for _ in REVIEWABLE)
+        rows = await self.db.fetch_all(
+            "SELECT id, review_number, transaction_date, merchant_or_party FROM receipts"
+            f" WHERE status IN ({marks}) AND id != ? AND type = ? AND amount_cents = ?"
+            " AND COALESCE(currency, ?) = ?"
+            " AND COALESCE(transaction_date, date(received_at)) BETWEEN ? AND ?",
+            (
+                *REVIEWABLE,
+                receipt.id,
+                receipt.type,
+                receipt.amount_cents,
+                currency,
+                currency,
+                lo,
+                hi,
+            ),
+        )
+        found += [
+            PossibleDuplicate(
+                "receipt",
+                r["id"],
+                r["review_number"],
+                r["transaction_date"],
+                r["merchant_or_party"],
+                same_merchant(receipt.merchant_or_party, r["merchant_or_party"]),
+            )
+            for r in rows
+        ]
+
+        def distance(d: PossibleDuplicate) -> int:
+            try:
+                return abs((date.fromisoformat(d.transaction_date or "") - on).days)
+            except ValueError:
+                return DUPLICATE_WINDOW_DAYS + 1
+
+        found.sort(key=lambda d: (not d.same_merchant, distance(d), d.kind, d.id))
+        return found[:MAX_DUPLICATES]
 
     # --- attachments ---------------------------------------------------------------------------
 

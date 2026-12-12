@@ -305,6 +305,10 @@ unklar, was gemeint ist, nimmt Gemini den Gesamtbetrag und warnt.
 - die Kategorie wählen
 - verwerfen
 
+Gibt es schon eine Buchung oder einen offenen Beleg mit gleichem Betrag in einem Abstand von
+höchstens 3 Tagen, warnt die Karte mit **⚠️ Mögliches Duplikat** (z. B. Bon fotografiert und
+später die Rechnung per Mail). Gebucht wird trotzdem nur, was du bestätigst.
+
 Korrekturen kannst du auch als **Antwort** auf die Karte schreiben, z. B. „das war 12,90 und
 Kategorie Drogerie“, oder mit Nummer: „#3 Betrag 4,50“. Ohne Betrag wird nichts gebucht.
 Solche Antworten und `#n`-Korrekturen kommen ohne Rückfrage an – außer im Private-Modus, dann

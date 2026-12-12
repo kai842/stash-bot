@@ -33,7 +33,7 @@ from datetime import date
 from stashbot.core.messenger import Button, Keyboard, cb, truncate
 from stashbot.core.money import format_cents
 from stashbot.modules.finance.cards import CATEGORIES_PER_ROW, category_page
-from stashbot.modules.finance.models import TYPE_LABELS, Category, Receipt
+from stashbot.modules.finance.models import TYPE_LABELS, Category, PossibleDuplicate, Receipt
 from stashbot.modules.finance.review import RoundStats
 
 PREFIX = "fr"
@@ -50,6 +50,28 @@ def _date(value: str | None) -> str | None:
         return value
 
 
+def duplicate_line(duplicates: Sequence[PossibleDuplicate]) -> str | None:
+    """``⚠️ Mögliches Duplikat: …`` – where the same amount already shows up."""
+    if not duplicates:
+        return None
+    parts = []
+    for dup in duplicates:
+        where = (
+            f"Buchung {dup.id}"
+            if dup.kind == "transaction"
+            else f"#{dup.review_number} (offen)"
+            if dup.review_number
+            else f"Beleg {dup.id} (offen)"
+        )
+        facts = [where]
+        if day := _date(dup.transaction_date):
+            facts.append(day)
+        if dup.merchant_or_party:
+            facts.append(html.escape(truncate(dup.merchant_or_party, 30)))
+        parts.append(" · ".join(facts))
+    return "⚠️ <b>Mögliches Duplikat:</b> " + "; ".join(parts) + " – doppelt? Dann 🗑️."
+
+
 def needs_new_category(receipt: Receipt, category: Category | None) -> bool:
     """The AI (or a correction) proposed a category that does not exist yet."""
     return category is None and bool(receipt.suggested_category)
@@ -62,6 +84,7 @@ def render_text(
     keep_file: bool,
     note: str | None = None,
     confirm_discard: bool = False,
+    duplicates: Sequence[PossibleDuplicate] = (),
 ) -> str:
     number = f"#{receipt.review_number}" if receipt.review_number else f"Beleg {receipt.id}"
     title = receipt.short_title or receipt.merchant_or_party or "Ohne Titel"
@@ -105,6 +128,8 @@ def render_text(
         lines.append(f"🗒️ {html.escape(truncate(receipt.user_notes, NOTES_PREVIEW))}")
     if receipt.confidence_warning:
         lines.append(f"⚠️ {html.escape(receipt.confidence_warning)}")
+    if dup_line := duplicate_line(duplicates):
+        lines.append(dup_line)
     if receipt.status == "analysis_failed":
         reason = receipt.last_error or "unbekannter Fehler"
         lines.append(f"⚠️ Analyse fehlgeschlagen ({html.escape(reason)}) – bitte selbst ausfüllen.")
