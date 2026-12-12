@@ -384,8 +384,12 @@ Validierung: ≤ 5 Erinnerungen, je 0–40320. `check-config`: „Google verbund
     (Ablauf, Karte, Korrektur-Beispiele, Einrichtung Google Schritt für Schritt, Verhalten bei
     Fehlern, Grenzen), in der Config-Tabelle, beim Wechsel von Secrets, im Backup, in der
     Kommandozeile und in der Fehlersuche.
-- [ ] **K7 – Probe am Server:** Foto mit drei Terminen, einer umkreist → nur einer im Review →
+- [x] **K7 – Probe am Server:** Foto mit drei Terminen, einer umkreist → nur einer im Review →
   Titel ergänzen, Uhrzeit leer lassen → Ganztag in Google mit drei Erinnerungen.
+  *Erledigt 2026-12-12:* OAuth (App bleibt „Testing“, weil Googles „Publish app“ grau ist →
+  Anmeldung alle 7 Tage erneuern), `calendar test` ok, nur der umkreiste Termin erkannt,
+  ganztägig in Google. Dabei gefunden und behoben: Gemini lehnte die Antwort-Schemas ab
+  (3f9ca27); ganztägige Erinnerungen jetzt 1 Woche/Vortag je 9:00 (e188792).
 
 ## 7. Quellen (Stand 2026-12-10, beim Umsetzen erneut prüfen)
 
