@@ -256,9 +256,13 @@ email.notify_chat_id = 0       # 0 = erste allowed_chat_id
     2-Schritt-Bestätigung weiterhin (Google rät davon ab; fallen sie weg, geht ein anderer
     Anbieter mit IMAP-Passwort, z. B. mailbox.org oder Posteo).
   - AGENTS.md Regel 14, PLAN.md §2/§3.2/§14, README „E-Mail-Eingang“, Beispiel-Config.
-- [ ] **EM5 – Probe am Server:** Testmail weiterleiten → Karte → `/analyze now` → Review → Buchung;
+- [x] **EM5 – Probe am Server:** Testmail weiterleiten → Karte → `/analyze now` → Review → Buchung;
   gefälschte Mail (anderer Absender) → abgelehnt; automatisch weitergeleitete Mail (Gmail-Filter)
   → `email test` zeigt „automatisch weitergeleitet von dir“, Karte kommt.
+  *Erledigt 2026-12-12:* Login, Ordner, `email test`, Karte → „💶 Finanzen“ → Beleg angelegt,
+  fremder Absender → abgelehnt mit Meldung. Nicht geprüft: Gmail-Auto-Weiterleitung (vom User
+  verworfen, nur per Fixture getestet); Review/Buchung hing am Gemini-Batch (400
+  FAILED_PRECONDITION, Projekt ohne Rechnungskonto – vom User behoben).
 
 ## 5. Tests (zusätzlich zu den Fixtures)
 
