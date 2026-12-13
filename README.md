@@ -652,6 +652,7 @@ vorhandene Projekt (z. B. das für den Google Kalender) geht, ein eigenes ist sa
 ```bash
 PROJECT=dein-projekt-id
 BUCKET=stashbot-backup-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')   # weltweit eindeutig
+gcloud services enable storage.googleapis.com iam.googleapis.com --project=$PROJECT
 gcloud storage buckets create gs://$BUCKET --project=$PROJECT \
   --location=europe-west3 --default-storage-class=STANDARD \
   --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=30d
@@ -671,8 +672,8 @@ echo "Bucket: $BUCKET"
 - **Das Dienstkonto darf nur diesen Bucket** (Rolle „Storage Object Admin“ am Bucket, nicht am
   Projekt).
 
-`gcs-key.json` herunterladen (Cloud Shell: ⋮ → Herunterladen), auf den Server kopieren und
-dann einrichten:
+`gcs-key.json` herunterladen (Cloud Shell: `cloudshell download gcs-key.json` oder ⋮ →
+Herunterladen), auf den Server kopieren und dann einrichten:
 
 ```bash
 scp gcs-key.json server:/tmp/
