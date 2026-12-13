@@ -32,7 +32,13 @@ local_time() {  # <ISO time> → 13.12.2026 02:41
 }
 
 shopt -s nullglob
-repo_url=$(git -C "$APP_DIR" remote get-url origin 2>/dev/null || true)
+# /opt/stashbot is usually cloned from a local working copy: follow that to its own origin.
+repo_url=$APP_DIR
+for _ in 1 2 3; do
+    [[ -d $repo_url ]] || break
+    repo_url=$(git -c safe.directory='*' -C "$repo_url" remote get-url origin 2>/dev/null || true)
+done
+[[ -n $repo_url && ! -d $repo_url ]] || repo_url=
 repo_url=${repo_url%.git}
 repo_url=${repo_url/git@github.com:/https://github.com/}
 
