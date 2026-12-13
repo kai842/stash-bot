@@ -33,7 +33,7 @@ from stashbot.core.migrations import Migration
 from stashbot.core.mime import (
     CALENDAR_MIME,
     analyzable,
-    base_mime,
+    attachment_mime,
     is_calendar_file,
     looks_like_icalendar,
 )
@@ -59,7 +59,9 @@ from stashbot.modules.calendar.sync import REF, CalendarSync, SyncResult
 
 log = logging.getLogger(__name__)
 
-UNSUPPORTED = "Für Termine nehme ich Fotos, Bilder, PDFs, Kalenderdateien (.ics) und Text."
+UNSUPPORTED = (
+    "Für Termine nehme ich Fotos, Bilder, PDFs, Kalenderdateien (.ics), Sprachnachrichten und Text."
+)
 NOT_ICS = "Die Datei ist keine Kalenderdatei."
 NOT_EDITABLE = "Dieser Eingang ist schon in Analyse oder erledigt."
 DISCARDED = "Verworfen – deine Nachricht bleibt im Chat."
@@ -188,8 +190,8 @@ class CalendarModule(BaseModule):
 
     def help_text(self) -> str | None:
         return (
-            "📅 Termine: Foto, PDF oder Text schicken und „📅 Termin“ wählen – stehen mehrere "
-            "drauf, zählen nur die markierten (umkreist, unterstrichen, abgehakt). "
+            "📅 Termine: Foto, PDF, Sprachnachricht oder Text schicken und „📅 Termin“ wählen – "
+            "stehen mehrere drauf, zählen nur die markierten (umkreist, unterstrichen, abgehakt). "
             "Kalenderdateien (.ics) lese ich direkt, ohne KI."
         )
 
@@ -238,7 +240,7 @@ class CalendarModule(BaseModule):
                     mime = CALENDAR_MIME
                     contents.append(bytes(data))
                 else:
-                    mime = base_mime(attachment.mime or "image/jpeg")
+                    mime = attachment_mime(attachment.kind, attachment.mime)
                 path = await self.files.save_inbox(input_id, data, mime)
                 stored.append(
                     InputFile(

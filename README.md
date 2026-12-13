@@ -10,11 +10,13 @@ er legt sie ab.
   wird verschlüsselt abgelegt und danach aus dem Chat gelöscht. Hier ist keine KI beteiligt. Nur
   du kannst es mit deiner Passphrase wieder öffnen, in der Web-App oder auf der Kommandozeile.
   Ohne Private-Modus führt kein Weg in den Vault, so gibt es keine Fehlzuordnungen.
-- **Finanzen:** Belege (Kassenbon, Rechnung, Flohmarkt-Foto). Einmal am Tag liest Gemini die
+- **Finanzen:** Belege (Kassenbon, Rechnung, Flohmarkt-Foto) oder eine Sprachnachricht
+  („Bäcker sechs vierzig“). Einmal am Tag liest Gemini die
   Belege im Batch aus, um 09:00 bekommst du eine Review-Runde. Erst deine Bestätigung macht
   daraus eine Buchung. Fehlt der Preis, fragt der Bot danach. Sind mehrere Bons oder Posten zu
   sehen, zählt nur ein markierter (umkreist, Textmarker, mit dem Finger gezeigt).
-- **Termine:** Foto, PDF oder Text mit Terminen (Elternbrief, Terminzettel, Einladung). Gemini
+- **Termine:** Foto, PDF, Text oder Sprachnachricht mit Terminen (Elternbrief, Terminzettel,
+  Einladung, „Donnerstag 15 Uhr Zahnarzt“). Gemini
   liest alle Termine aus; stehen mehrere drauf, zählen nur die markierten (umkreist,
   unterstrichen, abgehakt oder mit dem Finger bzw. einem Stift draufgezeigt). Im Review
   bestätigst du jeden Termin, erst dann trägt der Bot ihn in deinen Google Kalender ein, mit
@@ -275,7 +277,7 @@ Nach 5 Fehlversuchen ist der Login 15 Minuten gesperrt.
 
 | Was du schickst | Was passiert |
 |---|---|
-| Foto, PDF, Bild, Album oder Text | Karte „📥 1 Foto – wohin damit?“ mit **💶 Finanzen**, **📅 Termin** und **🗑️ Verwerfen**. Die Karte zeigt weder Text noch Dateinamen. Bis du wählst, lädt der Bot nichts herunter |
+| Foto, PDF, Bild, Album, Sprachnachricht oder Text | Karte „📥 1 Foto – wohin damit?“ mit **💶 Finanzen**, **📅 Termin** und **🗑️ Verwerfen**. Die Karte zeigt weder Text noch Dateinamen. Bis du wählst, lädt der Bot nichts herunter |
 | … dann **💶 Finanzen** | Die Karte wird zur Beleg-Karte (Ausgabe/Einnahme, Kategorie, Betrag). Analyse morgens um 06:00, Review um 09:00 |
 | … dann **📅 Termin** | Die Karte wird zur Termin-Karte. Analyse mit den Belegen um 06:00 (oder ⚡ sofort), Review direkt nach den Belegen |
 | … dann **🗑️ Verwerfen** | Die Karte verschwindet, deine Nachricht bleibt im Chat |
@@ -291,6 +293,16 @@ Private-Modus schicken.
 Weitere Befehle: `/review` (Review jetzt, Belege und Termine), `/analyze now` (Belege und
 Termine sofort analysieren, zum Standardpreis), `/cat` (Kategorien), `/usage` (KI-Kosten nach
 Modul), `/cancel`, `/help`.
+
+**Sprachnachrichten:** Halte in Telegram das Mikrofon gedrückt und sag, was gebucht oder
+eingetragen werden soll („Bäcker sechs vierzig“, „gestern 45 Euro getankt bei Aral“,
+„Donnerstag 15 Uhr Zahnarzt“), dann **💶 Finanzen** oder **📅 Termin**. Gemini hört die
+Aufnahme selbst ab (kein eigener Transkriptionsdienst) und füllt die Karte wie bei einem Foto;
+das Review bleibt. Die Karte heißt „🎙️ Sprachnachricht“, 🖼️ Quelle schickt die Aufnahme zurück.
+Bei Finanzen wird sie nach der Buchung nicht als Beleg archiviert (außer du tippst auf
+📌 Behalten). Gemini nimmt OGG (Telegram), MP3, WAV, AAC und FLAC, aber kein M4A (iPhone-Memos).
+Audio kostet bei Gemini etwas mehr als Text; `/usage` rechnet zum Text-Preis, eine halbe Minute
+liegt aber im Bereich von Zehntel-Cent.
 
 **Markierungen bei Belegen:** Sind mehrere Bons oder Posten auf dem Foto (Kontoauszug,
 Bestellübersicht, mehrere Bons) und du hast einen umkreist, unterstrichen, markiert oder zeigst
@@ -320,7 +332,7 @@ du bekommst eine Meldung. Sie wird nie an Finanzen weitergereicht.
 
 ### Termine
 
-**Ablauf:** Foto, PDF oder Text schicken → **📅 Termin** → Gemini liest die Termine aus (06:00
+**Ablauf:** Foto, PDF, Sprachnachricht oder Text schicken → **📅 Termin** → Gemini liest die Termine aus (06:00
 im Batch oder sofort mit ⚡) → Review in Telegram → nach deinem ✅ steht der Termin im Google
 Kalender. Ohne Bestätigung landet nichts in Google.
 
@@ -419,7 +431,8 @@ dass Termine verloren gehen oder doppelt angelegt werden.
   ↩️ Rückgängig geht 24 Stunden lang.
 - Höchstens 30 Termine pro Eingang. Handschrift und schlechte Fotos können falsch gelesen werden:
   Das Review ist dafür da, 🖼️ Quelle zeigt das Original.
-- Fotos, Bilder, PDFs, Kalenderdateien (`.ics`) und Text; keine Office-Dateien. Dateien bleiben nur bis zum Abschluss des
+- Fotos, Bilder, PDFs, Kalenderdateien (`.ics`), Sprachnachrichten und Text; keine
+  Office-Dateien. Dateien bleiben nur bis zum Abschluss des
   Reviews auf dem Server (kein Archiv).
 - Zeiten gelten in `storage.timezone` (Europe/Berlin).
 

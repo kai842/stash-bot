@@ -20,7 +20,7 @@ from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import Attachment, IntakeItem
 from stashbot.core.messenger import Keyboard
 from stashbot.core.migrations import Migration
-from stashbot.core.mime import analyzable, base_mime, is_calendar_file
+from stashbot.core.mime import analyzable, attachment_mime, is_audio, is_calendar_file
 from stashbot.core.module import (
     BaseModule,
     CallbackEvent,
@@ -49,7 +49,7 @@ from stashbot.modules.finance.schema import FINANCE_MIGRATIONS
 log = logging.getLogger(__name__)
 
 INPUT_TTL = timedelta(minutes=15)
-UNSUPPORTED = "Für Finanzen nehme ich Fotos, Bilder, PDFs und Text."
+UNSUPPORTED = "Für Finanzen nehme ich Fotos, Bilder, PDFs, Sprachnachrichten und Text."
 ASK_CATEGORY = "Wie soll die neue Kategorie für Beleg #{rid} heißen?"
 ASK_AMOUNT = "Welcher Betrag gilt für Beleg #{rid}? (z. B. <code>14,50</code>)"
 BAD_AMOUNT = (
@@ -217,13 +217,14 @@ class FinanceModule(BaseModule):
                 amount_cents=caption_amount,
                 currency="EUR" if caption_amount else None,
                 source_label=item.source_label,
+                audio=is_audio(attachment.kind, attachment.mime),
             )
-            mime = attachment.mime or "image/jpeg"
+            mime = attachment_mime(attachment.kind, attachment.mime)
             path = await self.files.save_inbox(receipt_id, data, mime)
             await self.repo.add_attachment(
                 receipt_id=receipt_id,
                 file_path=path,
-                mime=base_mime(mime),
+                mime=mime,
                 size_bytes=len(data),
                 sha256=digest,
                 original_name=attachment.file_name,

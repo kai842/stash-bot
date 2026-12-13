@@ -284,3 +284,19 @@ async def test_finance_and_calendar_share_analyze(
     receipt = await db.fetch_one("SELECT status FROM receipts WHERE id = 1")
     assert receipt is not None and receipt["status"] == "awaiting_review"
     await env.dispatcher.shutdown()
+
+
+async def test_voice_message_is_analysed_as_audio(env: Env) -> None:
+    ogg = b"OggS\x00\x02termin"
+    voice = FakeAttachment(ogg, kind="voice", mime="audio/ogg", size=len(ogg))
+    await deliver(env.dispatcher, make_item(attachments=[voice]), module="calendar")
+    cal_input = await env.input(1)
+    (stored,) = cal_input.files
+    assert (stored.kind, stored.mime) == ("voice", "audio/ogg")
+    assert "1 Sprachnachricht" in env.card()
+
+    await env.command("analyze", "now")
+    (request,) = env.llm.generated
+    audio, context = request.parts
+    assert isinstance(audio, InlinePart) and (audio.mime, audio.data) == ("audio/ogg", ogg)
+    assert isinstance(context, TextPart) and '"art": "sprachnachricht"' in context.text

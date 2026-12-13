@@ -72,6 +72,8 @@
       <a href="/files/{{ a.id }}"><img class="preview" src="/files/{{ a.id }}" alt="Beleg {{ loop.index }}" loading="lazy"></a>
       {% elif a.mime == "application/pdf" %}
       <a href="/files/{{ a.id }}" target="_blank" rel="noopener">📄 PDF öffnen</a>
+      {% elif a.mime in ("audio/ogg", "audio/mpeg") %}
+      <audio controls preload="none" src="/files/{{ a.id }}">🎙️ Sprachnachricht</audio>
       {% endif %}
       <a href="/files/{{ a.id }}?download=1">⬇️ {{ a.original_name or "Herunterladen" }}</a>
     </li>

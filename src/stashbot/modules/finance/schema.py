@@ -264,4 +264,10 @@ CREATE INDEX ix_ai_batch_jobs_module ON ai_batch_jobs(module, mode, state);
         "receipts from e-mail: subject and sender for the card",
         "ALTER TABLE receipts ADD COLUMN source_label TEXT;",
     ),
+    Migration(
+        "finance",
+        6,
+        "voice messages: kind stays 'document', this flag marks the audio",
+        "ALTER TABLE receipts ADD COLUMN audio INTEGER NOT NULL DEFAULT 0;",
+    ),
 )

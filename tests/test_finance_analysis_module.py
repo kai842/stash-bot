@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
+from stashbot.ai.client import InlinePart, TextPart
 from stashbot.clock import FrozenClock
 from stashbot.config import AISettings, Settings, StorageSettings, TelegramSettings
 from stashbot.core.db import Database
@@ -148,3 +149,33 @@ async def test_create_failure_is_reported(env: Env) -> None:
     assert "boom" not in reply and reply
     receipt = await env.finance.repo.receipt(1)
     assert receipt is not None and receipt.status == "pending"
+
+
+# --- voice messages ------------------------------------------------------------------------------
+
+OGG = b"OggS\x00\x02voice-message"
+
+
+async def test_voice_message_goes_to_gemini_as_audio(env: Env) -> None:
+    voice = FakeAttachment(OGG, kind="voice", mime=None, size=len(OGG))
+    await deliver(env.dispatcher, make_item(attachments=[voice]))
+    receipt = await env.finance.repo.receipt(1)
+    assert receipt is not None and (receipt.kind, receipt.audio) == ("document", True)
+    assert "🎙️ Sprachnachricht" in env.messenger.edits[-1][2]
+    (attachment,) = await env.finance.repo.attachments_for_receipt(1)
+    assert attachment.mime == "audio/ogg"
+    assert receipt.keep_file(None) is False  # no proof of payment
+
+    await env.command("analyze", "now")
+    (request,) = env.llm.generated
+    audio, context = request.parts
+    assert isinstance(audio, InlinePart) and (audio.mime, audio.data) == ("audio/ogg", OGG)
+    assert isinstance(context, TextPart) and '"art": "sprachnachricht"' in context.text
+    assert "Sprachnachricht" in request.system_instruction
+
+
+async def test_unsupported_audio_is_refused(env: Env) -> None:
+    m4a = FakeAttachment(b"....ftypM4A", kind="audio", mime="audio/mp4")
+    await deliver(env.dispatcher, make_item(attachments=[m4a]))
+    assert "Sprachnachrichten" in env.messenger.edits[-1][2]
+    assert await env.finance.repo.receipt(1) is None

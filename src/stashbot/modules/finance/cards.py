@@ -26,7 +26,7 @@ from datetime import time
 
 from stashbot.core.messenger import Button, Keyboard, cb, truncate
 from stashbot.core.money import format_cents
-from stashbot.modules.finance.models import KIND_LABELS, TYPE_LABELS, Category, Receipt
+from stashbot.modules.finance.models import TYPE_LABELS, Category, Receipt
 
 PREFIX = "fi"
 CATEGORIES_PER_PAGE = 9
@@ -59,7 +59,7 @@ def render_text(
     duplicate: Receipt | None = None,
     confirm_discard: bool = False,
 ) -> str:
-    lines = [f"🧾 <b>Beleg #{receipt.id}</b> · {KIND_LABELS.get(receipt.kind, receipt.kind)}"]
+    lines = [f"🧾 <b>Beleg #{receipt.id}</b> · {receipt.kind_label}"]
     if receipt.source_label:  # e-mail: subject and sender instead of the (long) mail text
         lines.append(f"📧 {html.escape(receipt.source_label)}")
     elif receipt.caption_text:

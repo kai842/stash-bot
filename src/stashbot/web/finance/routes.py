@@ -36,7 +36,9 @@ log = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_session)])
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
-INLINE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "application/pdf"})
+INLINE_MIMES = frozenset(
+    {"image/jpeg", "image/png", "image/webp", "application/pdf", "audio/ogg", "audio/mpeg"}
+)
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 MESSAGES = {
     "saved": "Gespeichert.",

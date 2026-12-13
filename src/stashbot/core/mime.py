@@ -15,6 +15,11 @@ _EXTENSIONS = {
     "video/mp4": ".mp4",
     "audio/ogg": ".ogg",
     "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/aac": ".aac",
+    "audio/flac": ".flac",
 }
 
 
@@ -32,9 +37,43 @@ ANALYZABLE_DOCUMENT_MIMES = frozenset(
 )
 
 
+# Audio Gemini understands natively (Telegram voice messages are OGG/Opus). Not m4a/AMR.
+ANALYZABLE_AUDIO_MIMES = frozenset(
+    {
+        "audio/ogg",
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/aac",
+        "audio/flac",
+        "audio/aiff",
+        "audio/x-aiff",
+    }
+)
+VOICE_MIME = "audio/ogg"  # what Telegram sends for voice messages (if it sends no type)
+
+
+def attachment_mime(kind: str, mime: str | None) -> str:
+    """The stored type: as declared, else what Telegram uses for the kind."""
+    if mime:
+        return base_mime(mime)
+    return VOICE_MIME if kind == "voice" else "image/jpeg"
+
+
+def is_audio(kind: str, mime: str | None) -> bool:
+    """A voice message or an audio file the AI modules accept (also sent as a file, e.g. a
+    voice message shared from another messenger)."""
+    if kind not in ("voice", "audio", "document"):
+        return False
+    return attachment_mime(kind, mime) in ANALYZABLE_AUDIO_MIMES
+
+
 def analyzable(kind: str, mime: str | None) -> bool:
-    """A photo, image or PDF the AI modules accept (``kind`` as in ``Attachment.kind``)."""
+    """A photo, image, PDF or voice message the AI modules accept (``Attachment.kind``)."""
     if kind == "photo":
+        return True
+    if is_audio(kind, mime):
         return True
     return kind == "document" and base_mime(mime) in ANALYZABLE_DOCUMENT_MIMES
 

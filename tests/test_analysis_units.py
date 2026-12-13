@@ -250,3 +250,24 @@ async def test_usage_summary(finance_db: Database, clock: FrozenClock) -> None:
     text = usage_report(summary, model="m", priced=True)
     assert "<b>Termine</b>: $0.0010" in text and "  Korrekturen: 1 ×" in text
     assert "<b>Belege</b>" in text and "  sofort: 1 ×" in text
+
+
+def test_voice_and_audio_pass_through_unchanged() -> None:
+    ogg = b"OggS\x00\x02voice"
+    assert prepare(ogg, "audio/ogg") == (ogg, "audio/ogg")
+    assert prepare(b"ID3mp3", "audio/mpeg; x=1") == (b"ID3mp3", "audio/mpeg")
+    with pytest.raises(PreprocessError, match="leer"):
+        prepare(b"", "audio/ogg")
+    with pytest.raises(PreprocessError):
+        prepare(b"....ftypM4A", "audio/mp4")  # m4a: Gemini does not take it
+
+
+def test_which_audio_the_ai_modules_accept() -> None:
+    from stashbot.core.mime import analyzable, attachment_mime, is_audio
+
+    assert analyzable("voice", None) and attachment_mime("voice", None) == "audio/ogg"
+    assert analyzable("audio", "audio/mpeg") and is_audio("audio", "audio/mpeg")
+    assert not analyzable("audio", "audio/mp4")
+    assert not analyzable("video", "video/mp4")
+    assert is_audio("document", "audio/ogg")  # shared from another messenger as a file
+    assert not is_audio("document", None) and not is_audio("photo", None)

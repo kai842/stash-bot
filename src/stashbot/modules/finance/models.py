@@ -36,6 +36,7 @@ TYPE_LABELS: dict[str, str] = {
     "transfer": "🔁 Umbuchung",
 }
 KIND_LABELS: dict[str, str] = {"photo": "📷 Foto", "document": "📄 Dokument", "text": "📝 Text"}
+VOICE_LABEL = "🎙️ Sprachnachricht"
 
 
 @dataclass(frozen=True)
@@ -95,15 +96,24 @@ class Receipt:
     review_number: int | None
     transaction_id: int | None
     source_label: str | None = None  # e-mail: "<subject> · <sender>"
+    audio: bool = False  # voice message (kind "document", the file is audio)
 
     @property
     def is_open(self) -> bool:
         return self.status in OPEN_STATUSES
 
+    @property
+    def kind_label(self) -> str:
+        return VOICE_LABEL if self.audio else KIND_LABELS.get(self.kind, self.kind)
+
     def keep_file(self, category: Category | None) -> bool:
-        """Manual override wins, otherwise the category decides (default: delete)."""
+        """Manual override wins, otherwise the category decides (default: delete).
+
+        A voice message is no proof of payment: kept only if the user says so."""
         if self.keep_file_override is not None:
             return self.keep_file_override
+        if self.audio:
+            return False
         return bool(category and category.keep_file)
 
 

@@ -29,6 +29,7 @@ _NOUNS = {
     "image": ("Bild", "Bilder"),
     "pdf": ("PDF", "PDFs"),
     "ics": ("Kalenderdatei", "Kalenderdateien"),
+    "voice": ("Sprachnachricht", "Sprachnachrichten"),
 }
 
 

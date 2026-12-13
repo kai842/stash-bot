@@ -137,6 +137,7 @@ def _receipt(row: aiosqlite.Row) -> Receipt:
         review_number=row["review_number"],
         transaction_id=row["transaction_id"],
         source_label=row["source_label"],
+        audio=bool(row["audio"]),
     )
 
 
@@ -244,12 +245,13 @@ class FinanceRepo:
         amount_cents: int | None = None,
         currency: str | None = None,
         source_label: str | None = None,
+        audio: bool = False,
     ) -> int:
         return await self.db.execute(
             "INSERT INTO receipts (status, source, kind, chat_id, message_id, media_group_id,"
             " received_at, caption_text, content_sha256, amount_cents, amount_set_by_user,"
-            " currency, source_label, updated_at)"
-            " VALUES ('pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " currency, source_label, audio, updated_at)"
+            " VALUES ('pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 source,
                 kind,
@@ -263,6 +265,7 @@ class FinanceRepo:
                 int(amount_cents is not None),
                 currency,
                 source_label,
+                int(audio),
                 self._now(),
             ),
         )

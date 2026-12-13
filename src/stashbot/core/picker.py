@@ -178,6 +178,8 @@ def _category(kind: str, mime: str | None, file_name: str | None = None) -> str:
         return "pdf"
     if m.startswith("image/"):
         return "image"
+    if m.startswith("audio/"):
+        return "audio"
     if is_calendar_file(kind, mime, file_name):
         return "calendar"
     return "document"

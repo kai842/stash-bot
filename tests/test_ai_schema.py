@@ -89,6 +89,7 @@ async def test_upgrade_of_a_production_database(tmp_path: Path, clock: FrozenClo
         assert [(m.module, m.version) for m in ran] == [
             ("finance", 4),
             ("finance", 5),
+            ("finance", 6),
             ("calendar", 1),
             ("calendar", 2),
             ("ai", 1),
