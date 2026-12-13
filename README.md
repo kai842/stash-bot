@@ -661,7 +661,7 @@ gcloud iam service-accounts create stashbot-backup --project=$PROJECT \
 SA=stashbot-backup@$PROJECT.iam.gserviceaccount.com
 gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
   --member=serviceAccount:$SA --role=roles/storage.objectAdmin
-gcloud iam service-accounts keys create gcs-key.json --iam-account=$SA
+gcloud storage hmac create $SA --project=$PROJECT   # zeigt Access ID und Secret (einmalig)
 echo "Bucket: $BUCKET"
 ```
 
@@ -672,19 +672,23 @@ echo "Bucket: $BUCKET"
 - **Das Dienstkonto darf nur diesen Bucket** (Rolle „Storage Object Admin“ am Bucket, nicht am
   Projekt).
 
-`gcs-key.json` herunterladen (Cloud Shell: `cloudshell download gcs-key.json` oder ⋮ →
-Herunterladen), auf den Server kopieren und dann einrichten:
+restic greift über die S3-kompatible Schnittstelle von Cloud Storage mit diesem
+**HMAC-Schlüssel** zu. JSON-Schlüssel für Dienstkonten sperrt Google in neuen Projekten
+standardmäßig (`iam.disableServiceAccountKeyCreation`), HMAC-Schlüssel nicht. Das Secret wird
+nur einmal angezeigt; es nirgends speichern, sondern direkt im nächsten Schritt eingeben:
 
 ```bash
-scp gcs-key.json server:/tmp/
-sudo bash /opt/stashbot/deploy/offsite-setup.sh gcs gs:<BUCKET>:/stashbot /tmp/gcs-key.json
-shred -u /tmp/gcs-key.json                     # Kopie löschen, der Server hat seine eigene
+sudo bash /opt/stashbot/deploy/offsite-setup.sh gcs s3:https://storage.googleapis.com/<BUCKET>/stashbot
 ```
 
-Das Skript legt `/etc/stashbot/offsite/gcs.env` an, erzeugt beim ersten Mal das
-restic-Passwort, **zeigt es einmal an** (jetzt aufschreiben bzw. in den Passwort-Manager) und
-richtet das Repository ein. Die heruntergeladene Schlüsseldatei auch auf dem eigenen Rechner
-und in der Cloud Shell löschen (`rm gcs-key.json`).
+Das Skript fragt Access ID und Secret ab, legt `/etc/stashbot/offsite/gcs.env` an, erzeugt
+beim ersten Mal das restic-Passwort, **zeigt es einmal an** (jetzt aufschreiben bzw. in den
+Passwort-Manager) und richtet das Repository ein. Danach in der Cloud Shell `clear` eingeben,
+damit das Secret nicht mehr auf dem Bildschirm steht.
+
+Ist in deinem Projekt ein JSON-Schlüssel erlaubt, geht auch das native Backend:
+`gcloud iam service-accounts keys create gcs-key.json --iam-account=$SA`, dann
+`offsite-setup.sh gcs gs:<BUCKET>:/stashbot gcs-key.json` und die Datei danach löschen.
 
 #### Externe Platte einrichten
 
@@ -757,13 +761,13 @@ Backup in die Arbeitskopie legen) und spielst danach `data/` wie oben zurück.
 
 **Aus dem externen Backup** (Server oder Platte verloren): restic installieren, das
 restic-Passwort aus deiner Offline-Kopie in eine Datei schreiben und den Stand zurückholen.
-Für Google brauchst du einen neuen Schlüssel des Dienstkontos (`gcloud iam service-accounts keys
-create …` wie oben).
+Für Google brauchst du einen neuen HMAC-Schlüssel des Dienstkontos (`gcloud storage hmac
+create …` wie oben; den alten danach in der Console deaktivieren).
 
 ```bash
 export RESTIC_PASSWORD_FILE=/root/restic.password
-export RESTIC_REPOSITORY=gs:<BUCKET>:/stashbot GOOGLE_PROJECT_ID=<projekt> \
-       GOOGLE_APPLICATION_CREDENTIALS=/root/gcs-key.json      # oder: /mnt/stashbot-backup/restic
+export RESTIC_REPOSITORY=s3:https://storage.googleapis.com/<BUCKET>/stashbot \
+       AWS_ACCESS_KEY_ID=<access-id> AWS_SECRET_ACCESS_KEY=<secret>  # oder: /mnt/stashbot-backup/restic
 sudo -E restic snapshots
 sudo -E restic restore latest --target /var/backups/stashbot/restore
 # Der Stand liegt dann unter /var/backups/stashbot/restore/var/backups/stashbot/latest/

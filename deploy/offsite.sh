@@ -6,8 +6,10 @@
 # named <target>.env – e.g. gcs.env (Google Cloud Storage) and usb.env (external disk). Created
 # by deploy/offsite-setup.sh, which also runs `restic init`. A target file sets:
 #   RESTIC_REPOSITORY=gs:<bucket>:/stashbot      or /mnt/stashbot-backup/restic
+#                     or s3:https://storage.googleapis.com/<bucket>/stashbot (GCS via HMAC key)
 #   RESTIC_PASSWORD_FILE=/etc/stashbot/offsite/restic.password
 #   GOOGLE_PROJECT_ID=…  GOOGLE_APPLICATION_CREDENTIALS=/etc/stashbot/offsite/gcs-key.json
+#   or for s3: AWS_ACCESS_KEY_ID=…  AWS_SECRET_ACCESS_KEY=…
 #
 # restic encrypts on this machine before anything leaves it: the bucket and the disk only hold
 # ciphertext. Per target and run: backup of <BACKUP_DIR>/latest → forget (7 daily, 5 weekly,

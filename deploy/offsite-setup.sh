@@ -3,6 +3,9 @@
 #
 #   Google Cloud Storage (key file of a service account that may only use this bucket):
 #     sudo bash /opt/stashbot/deploy/offsite-setup.sh gcs gs:<bucket>:/stashbot ~/gcs-key.json
+#   Google Cloud Storage over its S3 interface (HMAC key of the service account, for projects
+#   where JSON keys are blocked by iam.disableServiceAccountKeyCreation; asks for ID + secret):
+#     sudo bash /opt/stashbot/deploy/offsite-setup.sh gcs s3:https://storage.googleapis.com/<bucket>/stashbot
 #   External disk (mounted at /mnt/stashbot-backup, see README):
 #     sudo bash /opt/stashbot/deploy/offsite-setup.sh usb /mnt/stashbot-backup/restic
 #
@@ -38,6 +41,16 @@ case $repo in
         env_lines+=("GOOGLE_PROJECT_ID=$project"
                     "GOOGLE_APPLICATION_CREDENTIALS=$TARGETS_DIR/$name-key.json")
         ;;
+    s3:*)
+        [[ -z $key ]] || die "fuer s3: keine Schluesseldatei angeben – ID und Secret werden abgefragt"
+        read -rp "HMAC Access ID: " access_id
+        read -rsp "HMAC Secret (wird nicht angezeigt): " secret
+        echo
+        [[ $access_id =~ ^[A-Za-z0-9]{8,}$ ]] || die "Access ID sieht falsch aus (nur Buchstaben und Ziffern)"
+        [[ $secret =~ ^[A-Za-z0-9+/=]{20,}$ ]] || die "Secret sieht falsch aus (Base64 erwartet)"
+        env_lines+=("AWS_ACCESS_KEY_ID=$access_id" "AWS_SECRET_ACCESS_KEY=$secret")
+        unset secret
+        ;;
     /*)
         [[ -z $key ]] || die "ein lokales Ziel braucht keinen Schluessel"
         mount=$(dirname "$repo")
@@ -48,7 +61,7 @@ case $repo in
         [[ $repo == /mnt/stashbot-backup/* ]] \
             || echo "Hinweis: der Dienst darf nur unter /mnt/stashbot-backup schreiben (stashbot-offsite.service)."
         ;;
-    *) die "Repository: gs:<bucket>:/<pfad> oder ein absoluter Pfad" ;;
+    *) die "Repository: gs:<bucket>:/<pfad>, s3:<url>/<bucket>/<pfad> oder ein absoluter Pfad" ;;
 esac
 
 new_password=false

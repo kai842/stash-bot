@@ -15,7 +15,7 @@ des Servers ausfällt. Neu sind deshalb:
 
 | # | Thema | Entscheidung | Warum |
 |---|---|---|---|
-| E-B1 | Werkzeug | restic mit den Backends `gs:` und lokalem Pfad | Verschlüsselt auf dem Server, dedupliziert, kann Stände und Prüfungen, ist als Debian-Paket da. Im Bucket und auf der Platte liegt nur Chiffrat. |
+| E-B1 | Werkzeug | restic mit den Backends `s3:` (Cloud Storage per HMAC-Schlüssel; `gs:` mit JSON-Schlüssel geht auch) und lokalem Pfad | Verschlüsselt auf dem Server, dedupliziert, kann Stände und Prüfungen, ist als Debian-Paket da. Im Bucket und auf der Platte liegt nur Chiffrat. |
 | E-B2 | Quelle | der neueste lokale Stand unter dem festen Pfad `/var/backups/stashbot/latest` (Hardlinks) | Konsistente SQLite-Snapshots gibt es schon. Bei einem festen Pfad liest restic nur, was sich geändert hat (`--ignore-ctime`, weil neue Hardlinks die ctime ändern). |
 | E-B3 | Start | `stashbot-backup.service` → `OnSuccess=stashbot-offsite.service` | Kein zweiter Timer, und die Kopie läuft nur nach einem gelungenen lokalen Backup. Beide Skripte teilen sich ein `flock`. |
 | E-B4 | Rechte | `stashbot-offsite` läuft als root, mit Sandbox, nur `CAP_DAC_READ_SEARCH`/`CAP_DAC_OVERRIDE` | Der Bot-Nutzer `stashbot` kann restic-Passwort und Google-Schlüssel weder lesen noch die Kopien löschen. |
