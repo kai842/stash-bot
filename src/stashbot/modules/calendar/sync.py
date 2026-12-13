@@ -43,11 +43,6 @@ def google_event_id() -> str:
     return "sb" + uuid.uuid4().hex
 
 
-def target_calendar(event: CalEvent, settings: Settings) -> str:
-    """The Google calendar of the event: chosen in the review, else ``calendar.calendar_id``."""
-    return event.calendar_id or settings.calendar.calendar_id
-
-
 def event_body(event: CalEvent, google_id: str, settings: Settings) -> dict[str, Any]:
     """The Google event resource. All-day: ``end.date`` is the day after the last (exclusive).
     Several days with a time: from the start on the first to the end on the last day."""
@@ -122,12 +117,9 @@ class CalendarSync:
         google_id = event.google_event_id or await self._repo.assign_google_id(
             event.id, google_event_id()
         )
-        calendar = target_calendar(event, self._settings)
-        if event.calendar_id is None:  # fixed before the first attempt: undo needs it
-            await self._repo.update_event(event.id, calendar_id=calendar)
         try:
             created = await self._google.insert(
-                calendar, event_body(event, google_id, self._settings)
+                self.calendar_id, event_body(event, google_id, self._settings)
             )
         except GoogleAuthError as exc:
             # Not counted as a failed attempt: nothing can work until the user logs in again.
@@ -176,6 +168,6 @@ class CalendarSync:
         """Delete the Google event (E-K8); raises :class:`GoogleError`."""
         if event.google_event_id is None:
             raise GooglePermanentError("Termin hat keine Google-ID")
-        await self._google.delete(target_calendar(event, self._settings), event.google_event_id)
+        await self._google.delete(self.calendar_id, event.google_event_id)
         await self._repo.transition_event(event.id, "undone", expected=("synced",))
         log.info("Calendar: Termin %d aus dem Kalender entfernt", event.id)

@@ -341,9 +341,8 @@ Kalender. Ohne Bestätigung landet nichts in Google.
   Stift oder Gegenstand auf einen (Karte: „👉 gezeigt“), kommen nur diese ins Review. Ohne
   Markierung kommen alle (mit Hinweis, falls es mehrere sind).
 - **Review-Karte** `#T1`, `#T2` …: ✅ Übernehmen · ✏️ Titel · 📅 Datum · 🕐 Uhrzeit · ⏱ Ende ·
-  📍 Ort · 🖼️ Quelle (Foto/PDF für 10 Minuten) · ➕ weiterer Termin · 🗑️ Löschen, dazu
-  📒 Kalender, wenn mehrere eingerichtet sind (siehe unten). Unter der Runde: „✅ Alle
-  übernehmen“ (mit Rückfrage, Unvollständige werden übersprungen).
+  📍 Ort · 🖼️ Quelle (Foto/PDF für 10 Minuten) · ➕ weiterer Termin · 🗑️ Löschen. Unter der
+  Runde: „✅ Alle übernehmen“ (mit Rückfrage, Unvollständige werden übersprungen).
 - **Mehrtägig** (Urlaub, Ferien, Klassenfahrt, Messe): 📅 Datum `1.2.–7.2.` (auch `1.–7.2.`,
   `28.12. bis 3.1.`) oder ⏱ Ende mit dem letzten Tag (`7.2.`, mit Uhrzeit `3.2. 17:00`).
   Gemini und `.ics`-Dateien erkennen Zeiträume selbst. Ganztägig mehrere Tage: die Karte zeigt
@@ -369,24 +368,12 @@ Kalender. Ohne Bestätigung landet nichts in Google.
 | `#T1 ganztägig` | ganztägig |
 | `#T3 nächsten Dienstag` / `#T3 12.3.` / `#T3 morgen` | neues Datum (ohne KI) |
 | `#T2 1.2.–7.2.` | mehrtägig vom 1. bis 7.2. (ohne KI) |
-| `#T2 bis Freitag` / `#T2 in den Familienkalender` | Freitext → Gemini setzt letzten Tag bzw. Kalender |
+| `#T2 bis Freitag` | Freitext → Gemini setzt den letzten Tag |
 | `#T1 Ort Praxis Dr. Weber, Titel Zahnarzt Kontrolle` | Freitext → Gemini macht daraus eine geprüfte Änderung |
 | `#T2 löschen` | Termin gelöscht (über Gemini; 🗑️ auf der Karte geht ohne KI, ↩️ bis zur nächsten Runde) |
 
 Eine Antwort auf die Termin-**Eingangskarte**, bevor analysiert wurde, ist eine Notiz für die
 Analyse (z. B. „nur der Elternabend“).
-
-**Mehrere Kalender** (z. B. Privat und Familie): in der `config.toml`
-
-```toml
-calendar.calendars = { Privat = "primary", Familie = "abc123…@group.calendar.google.com" }
-```
-
-Die Kalender-ID findest du in Google Kalender unter Einstellungen → Kalender → „Kalender
-integrieren“. Die Karte zeigt dann „📒 Privat“ und einen Knopf „📒 Privat ⇄“, der zum nächsten
-Kalender wechselt; ohne Wahl gilt `calendar.calendar_id`. `sudo stashbot-admin calendar status`
-prüft jeden Kalender, `calendar test` legt in jedem einen Test-Termin an und löscht ihn wieder.
-↩️ Rückgängig löscht im Kalender, in den der Termin eingetragen wurde.
 
 **Kalenderdateien (`.ics`):** Eine Einladung als Datei schicken (oder per Mail weiterleiten) →
 **📅 Termin**. Der Bot liest sie sofort und ohne KI (keine Kosten); die Termine stehen gleich
@@ -444,9 +431,7 @@ dass Termine verloren gehen oder doppelt angelegt werden.
 
 **Grenzen:**
 
-- Nur eigene Kalender: `calendar.calendar_id` (Standard `primary` = dein Hauptkalender) oder
-  die Auswahl aus `calendar.calendars`. Kalender, die dir jemand anderes freigegeben hat, lehnt
-  Google ab (der Bot darf nur Termine in deinen eigenen Kalendern anlegen).
+- Nur ein Kalender (`calendar.calendar_id`, Standard `primary` = dein Hauptkalender).
 - Keine Serientermine (bei `.ics` nur der nächste Termin, siehe oben).
 - Nach dem Eintragen ändert der Bot den Termin nicht mehr. Änderungen machst du in Google;
   ↩️ Rückgängig geht 24 Stunden lang.

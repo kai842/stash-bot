@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from stashbot.ai.client import LLMUnavailableError
-from stashbot.config import CalendarSettings
 from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import IntakeItem
 from stashbot.core.messenger import Keyboard
@@ -145,16 +144,14 @@ class CalendarReview:
 
     async def render(self, event: CalEvent, *, note: str | None = None) -> tuple[str, Keyboard]:
         cal_input = await self._repo.input(event.input_id) if event.input_id else None
-        calendar = self.calendar_name(event)
         text = review_cards.render_text(
             event,
             cal_input,
             default_minutes=self._ctx.settings.calendar.default_duration_minutes,
             note=note,
-            calendar_name=calendar,
         )
         if event.status == "draft":
-            return text, review_cards.card_keyboard(event, calendar)
+            return text, review_cards.card_keyboard(event)
         if event.status == "deleted" and await self._round_open(event):
             return text, review_cards.deleted_keyboard(event)
         if event.status == "synced":
@@ -162,24 +159,6 @@ class CalendarReview:
         if review_cards.rejected(event):
             return text, review_cards.retry_keyboard(event)
         return text, []
-
-    def calendar_name(self, event: CalEvent) -> str | None:
-        """Name of the target calendar – only when there is a choice (``calendar.calendars``)."""
-        settings = self._ctx.settings.calendar
-        if not settings.choices():
-            return None
-        return settings.name_of(event.calendar_id) or "anderer Kalender"
-
-    def next_calendar(self, event: CalEvent) -> tuple[str, str] | None:
-        """The calendar after the current one (📒 cycles through ``calendar.calendars``)."""
-        settings: CalendarSettings = self._ctx.settings.calendar
-        choices = settings.choices()
-        if not choices:
-            return None
-        current = event.calendar_id or settings.calendar_id
-        ids = [calendar_id for _, calendar_id in choices]
-        index = ids.index(current) + 1 if current in ids else 0
-        return choices[index % len(choices)]
 
     async def _round_open(self, event: CalEvent) -> bool:
         if event.review_round_id is None:
@@ -318,14 +297,6 @@ class CalendarReview:
                 answer = await self._confirm_or_ask(event, cal_event)
             case "ti" | "da" | "tm" | "en" | "lo":
                 await self.ask(event.chat_id, event.message_id, cal_event, ACTIONS[op])
-            case "cal":
-                target = self.next_calendar(cal_event)
-                if target is None:
-                    answer = "Nur ein Kalender eingerichtet (calendar.calendars)."
-                else:
-                    await self._repo.update_event(cal_event.id, calendar_id=target[1])
-                    log.info("Calendar: Termin %d – Kalender gewechselt", cal_event.id)
-                    answer = f"📒 {target[0]}"
             case "add":
                 answer = "➕ Neuer Termin – erst den Titel."
                 await self._add(event, cal_event)
@@ -715,9 +686,8 @@ class CalendarReview:
         except LLMUnavailableError:
             await messenger.send_text(item.chat_id, NO_AI, reply_to=reply_to)
             return None
-        drafts = [draft(e, e.review_number or e.id, self.calendar_name(e)) for e in events]
-        calendars = [name for name, _ in self._ctx.settings.calendar.choices()]
-        request = correction_request(drafts, text, self._today(), calendars)
+        drafts = [draft(e, e.review_number or e.id) for e in events]
+        request = correction_request(drafts, text, self._today())
         try:
             response = await client.generate(model, request)
         except Exception as exc:
@@ -782,11 +752,6 @@ class CalendarReview:
             updates.update(date=day, end_date=end_date)
         if (start, end) != (cal_event.start_time, cal_event.end_time):
             updates.update(start_time=start, end_time=end)
-        if patch.calendar is not None:
-            target = self._calendar_by_name(patch.calendar)
-            if target is not None and target[1] != cal_event.calendar_id:
-                updates["calendar_id"] = target[1]
-                labels.append(f"Kalender {target[0]}")
         if patch.location is not None:
             updates["location"] = patch.location
             labels.append("Ort")
@@ -798,13 +763,6 @@ class CalendarReview:
             await self._repo.update_event(cal_event.id, **updates)
             log.info("Calendar: Korrektur an Termin %d (%d Felder)", cal_event.id, len(updates))
         return labels
-
-    def _calendar_by_name(self, name: str) -> tuple[str, str] | None:
-        wanted = name.strip().casefold()
-        for label, calendar_id in self._ctx.settings.calendar.choices():
-            if label.casefold() == wanted:
-                return label, calendar_id
-        return None
 
     async def _resend(self, event_id: int, chat_id: int, reply_to: int | None, note: str) -> None:
         """After a correction the card moves to the bottom of the chat (old one is removed)."""

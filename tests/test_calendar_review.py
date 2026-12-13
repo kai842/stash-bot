@@ -56,7 +56,6 @@ def correction(*patches: dict[str, Any], add: list[Any] | None = None, message: 
                 "all_day",
                 "location",
                 "notes_append",
-                "calendar",
                 "delete",
             ),
         )
@@ -446,7 +445,7 @@ async def test_confirmed_waits_without_google(env: Env) -> None:
     assert (await env.event(1)).status == "confirmed"
 
 
-# --- multi-day events and target calendars -------------------------------------------------------
+# --- multi-day events -----------------------------------------------------------------------------
 
 
 async def test_date_range_and_end_inputs(env: Env) -> None:
@@ -496,21 +495,12 @@ async def test_quick_correction_with_a_date_range(env: Env) -> None:
     assert env.llm.calls == 1  # only the analysis, no correction call
 
 
-async def test_ai_correction_sets_last_day_and_calendar(env: Env) -> None:
-    env.dispatcher.ctx.settings.calendar.calendars = {"Privat": "primary", "Familie": "fam@g"}
+async def test_ai_correction_sets_the_last_day(env: Env) -> None:
     await env.analysed(COMPLETE)
-    env.llm.respond = answer(  # type: ignore[assignment]
-        correction({"ref": 1, "end_date": "2027-01-16", "calendar": "familie"})
-    )
-    await env.say("#T1 bis Samstag, in den Familienkalender")
-    event = await env.event(1)
-    assert (event.end_date, event.calendar_id) == ("2027-01-16", "fam@g")
-    request = env.llm.generated[-1]
-    assert '"kalender": ["Privat", "Familie"]' in request.parts[0].text  # type: ignore[union-attr]
+    env.llm.respond = answer(correction({"ref": 1, "end_date": "2027-01-16"}))  # type: ignore[assignment]
+    await env.say("#T1 bis Samstag")
+    assert (await env.event(1)).end_date == "2027-01-16"
 
-    env.llm.respond = answer(  # type: ignore[assignment]
-        correction({"ref": 1, "end_date": "2027-01-14", "calendar": "Büro"})
-    )
-    await env.say("#T1 doch nur ein Tag, Büro")
-    event = await env.event(1)
-    assert (event.end_date, event.calendar_id) == (None, "fam@g")  # unknown calendar ignored
+    env.llm.respond = answer(correction({"ref": 1, "end_date": "2027-01-14"}))  # type: ignore[assignment]
+    await env.say("#T1 doch nur ein Tag")
+    assert (await env.event(1)).end_date is None

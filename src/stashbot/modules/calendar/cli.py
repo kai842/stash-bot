@@ -27,7 +27,6 @@ from stashbot.config import Settings
 from stashbot.modules.calendar.google import (
     AUTH_URL,
     SCOPE,
-    GoogleAuthError,
     GoogleCalendar,
     GoogleError,
     Token,
@@ -219,14 +218,7 @@ async def authorize(
     return token
 
 
-def calendars(settings: Settings) -> list[tuple[str, str]]:
-    """All target calendars (name, ID): the choice from ``calendar.calendars`` or the default."""
-    return settings.calendar.choices() or [("Standard", settings.calendar.calendar_id)]
-
-
-async def test_event(
-    google: GoogleCalendar, settings: Settings, clock: Clock, calendar_id: str | None = None
-) -> str | None:
+async def test_event(google: GoogleCalendar, settings: Settings, clock: Clock) -> str | None:
     """Create the all-day event "StashBot-Test" tomorrow and delete it again; returns its link."""
     tomorrow = clock.now().astimezone(settings.storage.tz).date() + timedelta(days=1)
     body = {
@@ -237,7 +229,7 @@ async def test_event(
         "end": {"date": (tomorrow + timedelta(days=1)).isoformat()},
         "reminders": {"useDefault": False, "overrides": []},
     }
-    calendar_id = calendar_id or settings.calendar.calendar_id
+    calendar_id = settings.calendar.calendar_id
     created = await google.insert(calendar_id, body)
     await google.delete(calendar_id, created.id)
     return created.link
@@ -269,35 +261,19 @@ async def _auth(
 
 async def _test(settings: Settings, transport: httpx.AsyncBaseTransport | None) -> int:
     google = _client(settings, transport)
-    failed = 0
     try:
-        for name, calendar_id in calendars(settings):
-            try:
-                link = await test_event(google, settings, SystemClock(), calendar_id)
-            except GoogleAuthError:
-                raise  # login problem: same for every calendar ("Fehler: …")
-            except GoogleError as exc:
-                failed += 1
-                print(f"⚠️ {name}: {exc}")
-                continue
-            where = f"{name}: " if settings.calendar.choices() else ""
-            print(f"✅ {where}Termin „StashBot-Test“ (morgen, ganztägig) angelegt und gelöscht.")
-            if link:
-                print(f"   {link}")
+        link = await test_event(google, settings, SystemClock())
     finally:
         await google.close()
-    return 1 if failed else 0
+    print("✅ Termin „StashBot-Test“ (morgen, ganztägig) angelegt und wieder gelöscht.")
+    if link:
+        print(f"   {link}")
+    return 0
 
 
 async def _status(settings: Settings, transport: httpx.AsyncBaseTransport | None) -> int:
     print(f"Google Kalender: {status_text(settings)}")
-    several = bool(settings.calendar.choices())
-    for name, calendar_id in calendars(settings):
-        if several:
-            default = " (Standard)" if calendar_id == settings.calendar.calendar_id else ""
-            print(f"  Kalender {name}{default}: {calendar_id}")
-        else:
-            print(f"  Kalender:        {calendar_id}")
+    print(f"  Kalender:        {settings.calendar.calendar_id}")
     try:
         token = token_store(settings).load()
     except GoogleError:
@@ -307,21 +283,12 @@ async def _status(settings: Settings, transport: httpx.AsyncBaseTransport | None
     if connection_status(settings, token_store(settings)) != "ok":
         return 1
     google = _client(settings, transport)
-    failed = 0
     try:
-        for name, calendar_id in calendars(settings):
-            try:
-                await google.probe(calendar_id)
-            except GoogleAuthError:
-                raise  # login problem: same for every calendar ("Fehler: …")
-            except GoogleError as exc:
-                failed += 1
-                print(f"  Testaufruf{f' {name}' if several else ''}: ⚠️ {exc}")
-            else:
-                print(f"  Testaufruf {name}: ok" if several else "  Testaufruf:      ok")
+        await google.probe(settings.calendar.calendar_id)
     finally:
         await google.close()
-    return 1 if failed else 0
+    print("  Testaufruf:      ok")
+    return 0
 
 
 def run_command(

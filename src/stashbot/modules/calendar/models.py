@@ -258,7 +258,6 @@ class CalEvent:
     synced_at: str | None = None
     updated_at: str | None = None
     end_date: str | None = None  # last day of a multi-day event (None = same day as ``date``)
-    calendar_id: str | None = None  # Google calendar; None = calendar.calendar_id
 
     @property
     def all_day(self) -> bool:

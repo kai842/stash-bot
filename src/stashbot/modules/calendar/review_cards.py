@@ -11,7 +11,6 @@ da     enter date
 tm     enter time (or "ganztägig")
 en     enter the end (time, last day, or both)
 lo     enter place
-cal    switch the target calendar (only with calendar.calendars)
 src    send the source (photo/PDF/text), deleted after 10 min
 add    add another event to the same input
 del    delete the draft (↩️ until the round ends)
@@ -109,7 +108,6 @@ def render_text(
     *,
     default_minutes: int,
     note: str | None = None,
-    calendar_name: str | None = None,
 ) -> str:
     title = html.escape(event.title) if event.title else "<b>Titel fehlt</b>"
     lines = [f"📅 <b>{ref(event)}</b> · {title}"]
@@ -120,8 +118,6 @@ def render_text(
         lines.append("🗓️ <b>Datum fehlt</b>")
     else:
         lines.append(f"🗓️ {when_text(event, default_minutes)}")
-    if calendar_name:
-        lines.append(f"📒 {html.escape(calendar_name)}")
     if event.location:
         lines.append(f"📍 {html.escape(event.location)}")
     if event.notes:
@@ -155,10 +151,9 @@ def render_text(
     return "\n".join(lines)
 
 
-def card_keyboard(event: CalEvent, calendar_name: str | None = None) -> Keyboard:
-    """``calendar_name`` only when there is a choice of calendars (adds the 📒 row)."""
+def card_keyboard(event: CalEvent) -> Keyboard:
     eid = event.id
-    rows: list[list[Button]] = [
+    return [
         [
             Button("✅ Übernehmen", cb(PREFIX, "ok", eid)),
             Button("✏️ Titel", cb(PREFIX, "ti", eid)),
@@ -175,9 +170,6 @@ def card_keyboard(event: CalEvent, calendar_name: str | None = None) -> Keyboard
             Button("🗑️ Löschen", cb(PREFIX, "del", eid)),
         ],
     ]
-    if calendar_name:
-        rows.append([Button(f"📒 {calendar_name} ⇄", cb(PREFIX, "cal", eid))])
-    return rows
 
 
 def rejected(event: CalEvent) -> bool:

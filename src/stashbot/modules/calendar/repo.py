@@ -39,7 +39,6 @@ EVENT_UPDATABLE = frozenset(
         "location",
         "notes",
         "warning",
-        "calendar_id",
     }
 )
 PLACEHOLDER_FAILED = "Analyse fehlgeschlagen – bitte Titel und Datum selbst eintragen."
@@ -85,7 +84,6 @@ def _event(row: aiosqlite.Row) -> CalEvent:
         notes=row["notes"],
         source_text=row["source_text"],
         end_date=row["end_date"],
-        calendar_id=row["calendar_id"],
         marked=bool(row["marked"]),
         mark_kind=row["mark_kind"],
         confidence=row["confidence"],

@@ -35,7 +35,6 @@ Regeln:
 - end_date (YYYY-MM-DD): letzter Tag, wenn der Termin über mehrere Tage gehen soll ("bis
   Freitag", "1.–7.2."). Soll er nur einen Tag dauern, end_date = date. end_time gilt bei
   mehreren Tagen für den letzten Tag.
-- calendar: nur wenn der Nutzer einen anderen Kalender will; genau ein Name aus "kalender".
 - all_day = true, wenn der Termin ganztägig sein soll (dann keine Uhrzeiten).
 - delete = true, wenn der Termin weg soll ("löschen", "brauche ich nicht").
 - notes_append nur, wenn der Nutzer eine Notiz ergänzen will.
@@ -74,11 +73,9 @@ class EventPatch(BaseModel):
     all_day: bool | None = None
     location: str | None = None
     notes_append: str | None = None
-    calendar: str | None = None
     delete: bool | None = None
 
     _title = field_validator("title", mode="after")(lambda v: _clean(v, 80))
-    _calendar = field_validator("calendar", mode="after")(lambda v: _clean(v, 40))
     _location = field_validator("location", mode="after")(lambda v: _clean(v, 120))
     _notes = field_validator("notes_append", mode="after")(lambda v: _clean(v, 300))
     _times = field_validator("start_time", "end_time", mode="after")(_clock)
@@ -127,7 +124,6 @@ _PATCH_SCHEMA: dict[str, Any] = {
         "all_day": _nullable({"type": "boolean"}),
         "location": _nullable({"type": "string"}),
         "notes_append": _nullable({"type": "string"}),
-        "calendar": _nullable({"type": "string", "description": "a name from kalender"}),
         "delete": _nullable({"type": "boolean"}),
     },
     "required": [
@@ -140,7 +136,6 @@ _PATCH_SCHEMA: dict[str, Any] = {
         "all_day",
         "location",
         "notes_append",
-        "calendar",
         "delete",
     ],
     "additionalProperties": False,
@@ -169,7 +164,7 @@ CORRECTION_JSON_SCHEMA: dict[str, Any] = {
 }
 
 
-def draft(event: CalEvent, ref: int, calendar: str | None = None) -> dict[str, Any]:
+def draft(event: CalEvent, ref: int) -> dict[str, Any]:
     """The working copy as the model sees it (no file, no internal fields)."""
     weekday = None
     if event.date:
@@ -185,23 +180,17 @@ def draft(event: CalEvent, ref: int, calendar: str | None = None) -> dict[str, A
         "location": event.location,
         "notes": event.notes,
         "quelle": event.source_text,
-        "kalender": calendar,
     }
 
 
 def correction_request(
-    drafts: list[dict[str, Any]],
-    instruction: str,
-    today: dt.date,
-    calendars: list[str] | None = None,
+    drafts: list[dict[str, Any]], instruction: str, today: dt.date
 ) -> LLMRequest:
-    payload: dict[str, Any] = {
+    payload = {
         "heute": today.isoformat(),
         "wochentag_heute": WEEKDAY_NAMES[today.weekday()],
         "entwuerfe": drafts,
     }
-    if calendars:
-        payload["kalender"] = calendars
     text = (
         "Entwürfe (JSON):\n"
         + json.dumps(payload, ensure_ascii=False)
