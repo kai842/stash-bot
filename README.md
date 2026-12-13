@@ -704,6 +704,7 @@ sudo mkdir -p /mnt/stashbot-backup
 echo 'LABEL=stashbot-backup /mnt/stashbot-backup ext4 nofail,noatime,x-systemd.automount,x-systemd.idle-timeout=10min 0 2' \
   | sudo tee -a /etc/fstab
 sudo systemctl daemon-reload
+sudo systemctl start "$(systemd-escape -p --suffix=automount /mnt/stashbot-backup)"  # sonst erst nach Neustart
 sudo bash /opt/stashbot/deploy/offsite-setup.sh usb /mnt/stashbot-backup/restic
 ```
 
