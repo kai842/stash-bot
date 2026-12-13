@@ -24,7 +24,12 @@ INTAKE_PREFIX = "ci"
 REVIEW_PREFIX = "cr"
 CAPTION_PREVIEW = 200
 
-_NOUNS = {"photo": ("Foto", "Fotos"), "image": ("Bild", "Bilder"), "pdf": ("PDF", "PDFs")}
+_NOUNS = {
+    "photo": ("Foto", "Fotos"),
+    "image": ("Bild", "Bilder"),
+    "pdf": ("PDF", "PDFs"),
+    "ics": ("Kalenderdatei", "Kalenderdateien"),
+}
 
 
 def describe(cal_input: CalInput) -> str:
@@ -39,6 +44,10 @@ def describe(cal_input: CalInput) -> str:
             n = counts[key]
             parts.append(f"{n} {singular if n == 1 else plural}")
     return ", ".join(parts)
+
+
+def from_calendar_file(cal_input: CalInput) -> bool:
+    return bool(cal_input.files) and all(f.kind == "ics" for f in cal_input.files)
 
 
 def _found(events: int) -> str:
@@ -75,6 +84,8 @@ def render_text(cal_input: CalInput, *, analysis_time: time, events: int | None 
     if cal_input.status == "pending":
         lines.append("Für die Termin-Analyse vorgemerkt.")
     lines.append(_status_line(cal_input, analysis_time, events))
+    if cal_input.status == "analyzed" and from_calendar_file(cal_input):
+        lines.append("🗓️ Aus der Kalenderdatei gelesen, ohne KI. Gleich prüfen: /review")
     if cal_input.status == "pending" and cal_input.last_error:
         lines.append("🔁 Letzter Versuch fehlgeschlagen – wird wiederholt.")
     return "\n".join(lines)

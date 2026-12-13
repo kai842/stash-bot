@@ -51,7 +51,9 @@ class Env:
 
     def item(self, name: str) -> tuple[IntakeItem, ParsedMail]:
         """What the poller hands to the dispatcher for one fixture mail."""
-        raw = (FIXTURES / name).read_bytes()
+        return self.item_raw((FIXTURES / name).read_bytes())
+
+    def item_raw(self, raw: bytes) -> tuple[IntakeItem, ParsedMail]:
         mail = parse_mail(raw)
         key = f"m{len(self.mails) + 1}"
         self.mails[key] = raw
@@ -187,3 +189,50 @@ def test_source_label() -> None:
     assert replace(base, source="telegram").source_label is None
     assert base.reply_target is None
     assert replace(base, message_ids=(5, 6)).reply_target == 5
+
+
+# --- calendar files (docs/plans/ics-import.md) ---------------------------------------------------
+
+INVITE_ICS = (
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:x@shop\r\n"
+    "SUMMARY:Lieferung Sofa\r\nDTSTART:20261218T080000Z\r\nDTEND:20261218T120000Z\r\n"
+    "END:VEVENT\r\nEND:VCALENDAR\r\n"
+)
+
+
+def invoice_with_invite() -> bytes:
+    """Invoice PDF plus an invitation, as body part *and* as attachment (like Outlook)."""
+    raw = (FIXTURES / "pdf_agb.eml").read_bytes().decode()
+    return (
+        raw.replace("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", INVITE_ICS)
+        .replace(
+            "--m--",
+            'Content-Type: application/octet-stream; name="Lieferung.ics"\r\n\r\n'
+            + INVITE_ICS
+            + "--m--",
+        )
+        .encode()
+    )
+
+
+async def test_invoice_mail_with_invite_goes_to_finance_without_the_ics(env: Env) -> None:
+    item, mail = env.item_raw(invoice_with_invite())
+    assert [a.mime for a in mail.attachments] == ["application/pdf", "text/calendar"]  # deduped
+    await deliver(env.dispatcher, item, module="finance")
+    rows = await env.dispatcher.ctx.db.fetch_all("SELECT mime FROM attachments ORDER BY id")
+    assert [r["mime"] for r in rows] == ["application/pdf"]
+
+
+async def test_invoice_mail_with_invite_as_appointment(env: Env) -> None:
+    item, _ = env.item_raw(invoice_with_invite())
+    await deliver(env.dispatcher, item, module="calendar")
+    cal_input = await env.calendar.repo.input(1)
+    assert cal_input is not None and cal_input.status == "analyzed"
+    (draft,) = await env.calendar.repo.events_for_input(1, "draft")
+    assert (draft.title, draft.date, draft.start_time, draft.end_time) == (
+        "Lieferung Sofa",
+        "2026-12-18",
+        "09:00",
+        "13:00",
+    )
+    assert (env.llm.calls, env.llm.generated) == (0, [])  # no AI

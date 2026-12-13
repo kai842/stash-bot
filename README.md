@@ -18,7 +18,7 @@ er legt sie ab.
   liest alle Termine aus; stehen mehrere drauf, zählen nur die markierten (umkreist,
   unterstrichen, abgehakt oder mit dem Finger bzw. einem Stift draufgezeigt). Im Review
   bestätigst du jeden Termin, erst dann trägt der Bot ihn in deinen Google Kalender ein, mit
-  Erinnerungen.
+  Erinnerungen. Kalenderdateien (`.ics`, z. B. Einladungen) liest der Bot direkt, ohne KI.
 - **E-Mail-Eingang (optional):** Rechnungen an ein eigenes Bot-Postfach weiterleiten. Jede Mail
   erscheint in Telegram als „📧 Betreff – wohin damit?“ und läuft danach genau wie ein Foto.
   Der Bot liest nur dieses Postfach, schickt nie Mails und legt Mails nie im Vault ab.
@@ -355,6 +355,20 @@ Kalender. Ohne Bestätigung landet nichts in Google.
 Eine Antwort auf die Termin-**Eingangskarte**, bevor analysiert wurde, ist eine Notiz für die
 Analyse (z. B. „nur der Elternabend“).
 
+**Kalenderdateien (`.ics`):** Eine Einladung als Datei schicken (oder per Mail weiterleiten) →
+**📅 Termin**. Der Bot liest sie sofort und ohne KI (keine Kosten); die Termine stehen gleich
+als Entwürfe bereit, `/review` zeigt sie (sonst im nächsten Review). Titel, Zeit, Ende, Ort und
+Beschreibung werden übernommen, Zeiten in deine Zeitzone umgerechnet.
+
+- **Serientermin:** nur der nächste Termin ab heute (Karte: „Serientermin“); die Wiederholung
+  richtest du bei Bedarf in Google ein.
+- **Mehrtägig:** der erste Tag, die Karte nennt das Ende.
+- **Absage** (`METHOD:CANCEL`): nichts wird eingetragen, die Karte sagt es. Den Termin in Google
+  löschst du selbst.
+- Hat ein Eingang neben der `.ics` noch Fotos oder PDFs, zählt nur die Kalenderdatei. Unter
+  **💶 Finanzen** wird umgekehrt die `.ics` einer Rechnungsmail ignoriert.
+- Höchstens 1 MB pro Datei und 30 Termine (die nächsten zuerst).
+
 **Termine einrichten (einmalig, Google Kalender):**
 
 1. [Google Cloud Console](https://console.cloud.google.com) (das Gemini-Projekt geht auch):
@@ -399,12 +413,13 @@ dass Termine verloren gehen oder doppelt angelegt werden.
 
 - Nur ein Kalender (`calendar.calendar_id`, Standard `primary` = dein Hauptkalender).
 - Keine Serientermine und keine mehrtägigen Termine (ein Termin = ein Tag; für eine Woche
-  Ferien lieber einen ganztägigen Termin am ersten Tag oder in Google nachbearbeiten).
+  Ferien lieber einen ganztägigen Termin am ersten Tag oder in Google nachbearbeiten). Das gilt
+  auch für `.ics`-Dateien (siehe oben).
 - Nach dem Eintragen ändert der Bot den Termin nicht mehr. Änderungen machst du in Google;
   ↩️ Rückgängig geht 24 Stunden lang.
 - Höchstens 30 Termine pro Eingang. Handschrift und schlechte Fotos können falsch gelesen werden:
   Das Review ist dafür da, 🖼️ Quelle zeigt das Original.
-- Fotos, Bilder, PDFs und Text; keine Office-Dateien. Dateien bleiben nur bis zum Abschluss des
+- Fotos, Bilder, PDFs, Kalenderdateien (`.ics`) und Text; keine Office-Dateien. Dateien bleiben nur bis zum Abschluss des
   Reviews auf dem Server (kein Archiv).
 - Zeiten gelten in `storage.timezone` (Europe/Berlin).
 
@@ -418,7 +433,8 @@ bei einem Foto: Analyse um 06:00 (oder `/analyze now`), Review, Buchung erst nac
 - **Anhänge:** Jedes PDF und jedes Bild wird ein eigener Beleg. Betreff und Anfang des
   Mail-Texts gehen als Kontext an Gemini. Eine Mail ohne Anhang wird ein Text-Beleg.
 - **Übersprungen:** Logos und kleine Bilder, AGB-, Widerrufs- und Datenschutz-PDFs, Signaturen,
-  Kalender- und Kontaktdateien. Archive (ZIP) und Office-Dateien werden nicht unterstützt; die
+  Kontaktdateien. Kalenderdateien (`.ics`) mit Terminen kommen mit (Karte: „1 Kalenderdatei“)
+  und gelten nur unter 📅 Termin. Archive (ZIP) und Office-Dateien werden nicht unterstützt; die
   Karte zeigt dann „⚠️ 1 Anhang übersprungen“. Der Typ wird am Inhalt erkannt, nicht an der
   Endung.
 - **Wer einliefern darf:** Nur Adressen aus `email.allowed_senders`, und nur wenn der

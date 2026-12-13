@@ -11,6 +11,7 @@ _EXTENSIONS = {
     "image/heif": ".heif",
     "application/pdf": ".pdf",
     "text/plain": ".txt",
+    "text/calendar": ".ics",
     "video/mp4": ".mp4",
     "audio/ogg": ".ogg",
     "audio/mpeg": ".mp3",
@@ -51,3 +52,28 @@ def sniff_mime(data: bytes) -> str | None:
     if data[4:8] == b"ftyp" and data[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"heif"):
         return "image/heic"
     return None
+
+
+# iCalendar files (``.ics``): read by the calendar module without AI (docs/plans/ics-import.md).
+CALENDAR_MIMES = frozenset({"text/calendar", "application/ics", "text/x-vcalendar"})
+CALENDAR_MIME = "text/calendar"
+
+
+def is_calendar_file(kind: str, mime: str | None, file_name: str | None = None) -> bool:
+    """A calendar file by its declared type or name (before download – the mode picker card).
+
+    The content is checked again after the download (:func:`looks_like_icalendar`).
+    """
+    if kind != "document":
+        return False
+    if base_mime(mime) in CALENDAR_MIMES:
+        return True
+    return bool(file_name) and str(file_name).lower().endswith(".ics")
+
+
+def looks_like_icalendar(data: bytes | bytearray, *, need_event: bool = False) -> bool:
+    """Content check: starts with ``BEGIN:VCALENDAR`` (after a BOM/whitespace)."""
+    head = bytes(data[:64]).lstrip(b"\xef\xbb\xbf \t\r\n").upper()
+    if not head.startswith(b"BEGIN:VCALENDAR"):
+        return False
+    return not need_event or b"BEGIN:VEVENT" in bytes(data).upper()

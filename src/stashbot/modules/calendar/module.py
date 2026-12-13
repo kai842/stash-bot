@@ -12,6 +12,7 @@ contents.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import html
 import logging
 from collections.abc import Callable, Sequence
@@ -29,7 +30,13 @@ from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import IntakeItem
 from stashbot.core.messenger import Keyboard
 from stashbot.core.migrations import Migration
-from stashbot.core.mime import analyzable, base_mime
+from stashbot.core.mime import (
+    CALENDAR_MIME,
+    analyzable,
+    base_mime,
+    is_calendar_file,
+    looks_like_icalendar,
+)
 from stashbot.core.module import (
     BaseModule,
     CallbackEvent,
@@ -41,6 +48,7 @@ from stashbot.core.scheduler import JobRunStore
 from stashbot.modules.calendar import cards, review_cards
 from stashbot.modules.calendar.adapter import CalendarAdapter
 from stashbot.modules.calendar.google import GoogleCalendar, TokenStore
+from stashbot.modules.calendar.ics import IcsError, parse_ics
 from stashbot.modules.calendar.intake import CalendarFiles, file_kind, sha256_hex
 from stashbot.modules.calendar.models import CalInput, InputFile
 from stashbot.modules.calendar.repo import CalendarRepo
@@ -51,7 +59,8 @@ from stashbot.modules.calendar.sync import REF, CalendarSync, SyncResult
 
 log = logging.getLogger(__name__)
 
-UNSUPPORTED = "Für Termine nehme ich Fotos, Bilder, PDFs und Text."
+UNSUPPORTED = "Für Termine nehme ich Fotos, Bilder, PDFs, Kalenderdateien (.ics) und Text."
+NOT_ICS = "Die Datei ist keine Kalenderdatei."
 NOT_EDITABLE = "Dieser Eingang ist schon in Analyse oder erledigt."
 DISCARDED = "Verworfen – deine Nachricht bleibt im Chat."
 ANALYSIS_FAILED = "⚠️ Termin-Batch konnte nicht angelegt werden – Details im Server-Log."
@@ -180,7 +189,8 @@ class CalendarModule(BaseModule):
     def help_text(self) -> str | None:
         return (
             "📅 Termine: Foto, PDF oder Text schicken und „📅 Termin“ wählen – stehen mehrere "
-            "drauf, zählen nur die markierten (umkreist, unterstrichen, abgehakt)."
+            "drauf, zählen nur die markierten (umkreist, unterstrichen, abgehakt). "
+            "Kalenderdateien (.ics) lese ich direkt, ohne KI."
         )
 
     # --- intake --------------------------------------------------------------------------------
@@ -196,7 +206,13 @@ class CalendarModule(BaseModule):
         messenger = self.ctx.messenger
         if card_message_id is None and await self._handle_reply(item):
             return
-        if item.attachments and not all(analyzable(a.kind, a.mime) for a in item.attachments):
+        # A calendar file says exactly what to enter: it is read without AI, other files of the
+        # same item are left out (docs/plans/ics-import.md).
+        calendar_files = tuple(
+            a for a in item.attachments if is_calendar_file(a.kind, a.mime, a.file_name)
+        )
+        attachments = calendar_files or item.attachments
+        if not calendar_files and not all(analyzable(a.kind, a.mime) for a in attachments):
             await self._show(item, card_message_id, UNSUPPORTED)
             return
         if item.is_text_only and not (item.text or "").strip():
@@ -212,10 +228,17 @@ class CalendarModule(BaseModule):
             source_label=item.source_label,
         )
         stored: list[InputFile] = []
+        contents: list[bytes] = []
         try:
-            for attachment in item.attachments:
+            for attachment in attachments:
                 data = await attachment.fetch()
-                mime = base_mime(attachment.mime or "image/jpeg")
+                if calendar_files:
+                    if not looks_like_icalendar(data):
+                        raise IcsError(NOT_ICS)
+                    mime = CALENDAR_MIME
+                    contents.append(bytes(data))
+                else:
+                    mime = base_mime(attachment.mime or "image/jpeg")
                 path = await self.files.save_inbox(input_id, data, mime)
                 stored.append(
                     InputFile(
@@ -226,13 +249,38 @@ class CalendarModule(BaseModule):
                     )
                 )
             await self.repo.set_files(input_id, stored)
-        except Exception:
+            if calendar_files:
+                result = await asyncio.to_thread(
+                    parse_ics,
+                    contents,
+                    tz=self.ctx.settings.storage.tz,
+                    today=item.received_at.astimezone(self.ctx.settings.storage.tz).date(),
+                    ignored_files=len(item.attachments) - len(calendar_files),
+                )
+        except Exception as exc:
             # No half input: remove what was written and close the row.
             for f in stored:
                 self.files.delete(f.path)
             await self.repo.transition(input_id, "discarded", expected=("pending",))
-            raise
+            if not isinstance(exc, IcsError):
+                raise
+            log.info("Calendar: Eingang %d – Kalenderdatei nicht lesbar, verworfen", input_id)
+            await self._show(item, card_message_id, f"⚠️ {html.escape(str(exc))}")
+            return
         log.info("Calendar: Eingang %d angelegt (%d Datei(en))", input_id, len(stored))
+        if calendar_files:
+            await self.repo.store_analysis(
+                input_id,
+                expected="pending",
+                drafts=result.drafts,
+                has_marks=False,
+                warning=result.warning,
+            )
+            log.info(
+                "Calendar: Eingang %d aus Kalenderdatei gelesen (%d Termin(e))",
+                input_id,
+                len(result.drafts),
+            )
 
         cal_input = await self.repo.input(input_id)
         assert cal_input is not None

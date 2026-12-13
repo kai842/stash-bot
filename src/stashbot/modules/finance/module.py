@@ -6,6 +6,7 @@ Phase A (intake card) lives here, Phase B in ``analysis``, Phase C/D in ``review
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import logging
 from collections.abc import Callable, Sequence
@@ -19,7 +20,7 @@ from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import Attachment, IntakeItem
 from stashbot.core.messenger import Keyboard
 from stashbot.core.migrations import Migration
-from stashbot.core.mime import analyzable, base_mime
+from stashbot.core.mime import analyzable, base_mime, is_calendar_file
 from stashbot.core.module import (
     BaseModule,
     CallbackEvent,
@@ -155,6 +156,12 @@ class FinanceModule(BaseModule):
             if targets is not None:
                 await self.review_flow.correct(item, targets)
                 return
+        # A mail with an invoice often carries an invitation (.ics): finance leaves it out.
+        others = tuple(
+            a for a in item.attachments if not is_calendar_file(a.kind, a.mime, a.file_name)
+        )
+        if others and len(others) < len(item.attachments):
+            item = dataclasses.replace(item, attachments=others)
         if item.attachments and not all(self.supports(a) for a in item.attachments):
             if card_message_id is not None:
                 await self.ctx.messenger.edit_text(item.chat_id, card_message_id, UNSUPPORTED)

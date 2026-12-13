@@ -47,7 +47,8 @@ PWA).
 
 Python ≥ 3.12, `python-telegram-bot[job-queue]` ≥ 22 (Long-Polling), `pydantic-settings`
 (TOML + `SecretStr`), `aiosqlite` (WAL), `cryptography` ≥ 44 (AES-GCM, X25519, HKDF, Argon2id),
-`argon2-cffi`, `google-genai`, `fastapi` + `uvicorn` + `jinja2`, `pillow`, `httpx`.
+`argon2-cffi`, `google-genai`, `fastapi` + `uvicorn` + `jinja2`, `pillow`, `httpx`,
+`icalendar` + `python-dateutil` (`.ics` ohne KI).
 
 ## 5. Arbeitsweise
 

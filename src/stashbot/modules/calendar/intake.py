@@ -12,7 +12,7 @@ import hashlib
 import secrets
 from pathlib import Path
 
-from stashbot.core.mime import base_mime, extension_for
+from stashbot.core.mime import CALENDAR_MIMES, base_mime, extension_for
 from stashbot.core.paths import ensure_dir, write_private_file
 from stashbot.modules.calendar.models import FileKind
 
@@ -26,9 +26,11 @@ def sha256_hex(data: bytes | bytearray) -> str:
 
 
 def file_kind(kind: str, mime: str | None) -> FileKind:
-    """Telegram photo, image document or PDF (for the card text)."""
+    """Telegram photo, image document, PDF or calendar file (for the card text)."""
     if kind == "photo":
         return "photo"
+    if base_mime(mime) in CALENDAR_MIMES:
+        return "ics"
     return "pdf" if base_mime(mime) == "application/pdf" else "image"
 
 

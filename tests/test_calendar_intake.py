@@ -246,3 +246,66 @@ def test_calendar_never_imports_the_vault() -> None:
     root = Path(__file__).resolve().parents[1] / "src" / "stashbot" / "modules" / "calendar"
     for path in root.glob("*.py"):
         assert "modules.vault" not in path.read_text(), path.name
+
+
+# --- calendar files (.ics, docs/plans/ics-import.md) ---------------------------------------------
+
+ICS = (
+    b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a@test\r\nSUMMARY:Elternabend\r\n"
+    b"DTSTART;TZID=Europe/Berlin:20261215T193000\r\nDTEND;TZID=Europe/Berlin:20261215T210000\r\n"
+    b"END:VEVENT\r\nEND:VCALENDAR\r\n"
+)
+
+
+async def test_calendar_file_is_read_without_ai(env: Env) -> None:
+    invite = FakeAttachment(ICS, kind="document", mime="text/calendar", file_name="invite.ics")
+    await env.dispatcher.handle_item(make_item(attachments=[invite]))
+    assert "1 Kalenderdatei" in env.messenger.sent[-1].text  # picker card: kind only
+    assert invite.fetches == []
+    (pending,) = await env.dispatcher.pending.open_items()
+    assert await env.dispatcher.choose(1, pending.id, "calendar")
+
+    cal_input = await env.input(1)
+    assert cal_input.status == "analyzed" and cal_input.analysis_attempts == 0
+    (stored,) = cal_input.files
+    assert (stored.kind, stored.mime) == ("ics", "text/calendar")
+    assert env.inbox()[0].suffix == ".ics"
+    (draft,) = await env.calendar.repo.events_for_input(1, "draft")
+    assert (draft.title, draft.date, draft.start_time, draft.end_time) == (
+        "Elternabend",
+        "2026-12-15",
+        "19:30",
+        "21:00",
+    )
+    _, _, text, keyboard = env.messenger.edits[-1]
+    assert "1 Kalenderdatei" in text and "1 Termin erkannt" in text and "ohne KI" in text
+    assert keyboard is None  # nothing to analyse or discard any more
+
+
+async def test_calendar_file_by_name_and_other_files_left_out(env: Env) -> None:
+    invite = FakeAttachment(
+        ICS, kind="document", mime="application/octet-stream", file_name="a.ics"
+    )
+    await deliver(env.dispatcher, make_item(attachments=[PHOTO, invite]), module="calendar")
+    cal_input = await env.input(1)
+    assert [f.kind for f in cal_input.files] == ["ics"]
+    assert len(env.inbox()) == 1  # the photo was not stored
+    assert cal_input.ai_warning == "Die Kalenderdatei wurde genommen, die übrigen Anhänge nicht."
+
+
+async def test_unreadable_calendar_file_is_discarded(env: Env) -> None:
+    fake = FakeAttachment(b"%PDF-1.7", kind="document", mime="text/calendar", file_name="x.ics")
+    await deliver(env.dispatcher, make_item(attachments=[fake]), module="calendar")
+    assert env.messenger.edits[-1][2] == "⚠️ Die Datei ist keine Kalenderdatei."
+    assert (await env.input(1)).status == "discarded"
+    assert env.inbox() == []
+
+    broken = FakeAttachment(
+        b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:kaputt\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        kind="document",
+        mime="text/calendar",
+    )
+    await deliver(env.dispatcher, make_item(attachments=[broken], message_id=11), module="calendar")
+    assert env.messenger.edits[-1][2].startswith("⚠️ Ein Termin in der Kalenderdatei")
+    assert (await env.input(2)).status == "discarded"
+    assert env.inbox() == []

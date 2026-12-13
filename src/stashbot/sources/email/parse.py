@@ -17,21 +17,20 @@ from email.policy import default as default_policy
 from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
 
-from stashbot.core.mime import sniff_mime
+from stashbot.core.mime import CALENDAR_MIME, CALENDAR_MIMES, looks_like_icalendar, sniff_mime
 
 MAX_TEXT = 20_000
 CAPTION_TEXT = 2_000
 MIN_IMAGE_BYTES = 30 * 1024  # smaller images are logos, icons, tracking pixels
 MAX_DEPTH = 5  # nested message/rfc822
 
-# Parts that are never receipts (calendar invites, contacts, signatures, Outlook TNEF).
+# Parts that are never receipts or appointments (contacts, signatures, Outlook TNEF). Calendar
+# files (.ics) are kept for the calendar module if they hold an event (docs/plans/ics-import.md).
 IGNORED_TYPES = frozenset(
     {
-        "text/calendar",
         "text/vcard",
         "text/x-vcard",
         "text/directory",
-        "application/ics",
         "application/pkcs7-signature",
         "application/x-pkcs7-signature",
         "application/pgp-signature",
@@ -39,7 +38,7 @@ IGNORED_TYPES = frozenset(
         "application/vnd.ms-tnef",
     }
 )
-IGNORED_EXTENSIONS = (".ics", ".vcf", ".p7s", ".asc", ".sig")
+IGNORED_EXTENSIONS = (".vcf", ".p7s", ".asc", ".sig")
 IGNORED_NAMES = frozenset({"winmail.dat", "smime.p7s"})
 ARCHIVE_TYPES = frozenset(
     {
@@ -201,9 +200,20 @@ class _Walker:
         )
 
     def attachments(self, cid_referenced: set[str]) -> tuple[list[MailPart], list[SkipReason]]:
+        """Images and PDFs, then calendar files (last, so the positions of the others – used by
+        ``intake_pending`` descriptors – are the same as before calendar files were kept)."""
         kept: list[MailPart] = []
+        calendars: list[MailPart] = []
         skipped: list[SkipReason] = []
         for c in self.candidates:
+            if _calendar_candidate(c):
+                if not looks_like_icalendar(c.data, need_event=True):
+                    skipped.append("ignored")  # e.g. an empty invite or only a to-do
+                elif any(p.data == c.data for p in calendars):
+                    pass  # invites carry the same .ics as body part and as attachment
+                else:
+                    calendars.append(MailPart(c.data, CALENDAR_MIME, c.file_name))
+                continue
             mime = sniff_mime(c.data)
             if mime is None:
                 skipped.append("unsupported")
@@ -215,7 +225,13 @@ class _Walker:
                 skipped.append("boilerplate")
             else:
                 kept.append(MailPart(c.data, mime, c.file_name))
-        return kept, skipped
+        return kept + calendars, skipped
+
+
+def _calendar_candidate(c: _Candidate) -> bool:
+    if c.mime in CALENDAR_MIMES or (c.file_name and c.file_name.lower().endswith(".ics")):
+        return True
+    return looks_like_icalendar(c.data)
 
 
 def _file_name(part: Message) -> str | None:

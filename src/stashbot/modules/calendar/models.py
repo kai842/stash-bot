@@ -22,7 +22,7 @@ INPUT_TRANSITIONS: dict[InputStatus, frozenset[InputStatus]] = {
 }
 
 # Kind of a stored file: what the user sent (for the card, never the file name).
-FileKind = Literal["photo", "image", "pdf"]
+FileKind = Literal["photo", "image", "pdf", "ics"]
 
 
 @dataclass(frozen=True)

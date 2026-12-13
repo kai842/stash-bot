@@ -26,7 +26,7 @@ from stashbot.core.intake import (
     item_from_json,
     item_to_json,
 )
-from stashbot.core.mime import base_mime
+from stashbot.core.mime import base_mime, is_calendar_file
 
 log = logging.getLogger(__name__)
 
@@ -162,6 +162,7 @@ _NOUNS: dict[str, tuple[str, str]] = {
     "photo": ("Foto", "Fotos"),
     "pdf": ("PDF", "PDFs"),
     "image": ("Bild", "Bilder"),
+    "calendar": ("Kalenderdatei", "Kalenderdateien"),
     "document": ("Dokument", "Dokumente"),
     "video": ("Video", "Videos"),
     "audio": ("Audiodatei", "Audiodateien"),
@@ -169,7 +170,7 @@ _NOUNS: dict[str, tuple[str, str]] = {
 }
 
 
-def _category(kind: str, mime: str | None) -> str:
+def _category(kind: str, mime: str | None, file_name: str | None = None) -> str:
     if kind != "document":
         return kind
     m = base_mime(mime)
@@ -177,6 +178,8 @@ def _category(kind: str, mime: str | None) -> str:
         return "pdf"
     if m.startswith("image/"):
         return "image"
+    if is_calendar_file(kind, mime, file_name):
+        return "calendar"
     return "document"
 
 
@@ -186,7 +189,7 @@ def describe(item: IntakeItem) -> str:
         return "Text"
     counts: dict[str, int] = {}
     for attachment in item.attachments:
-        key = _category(attachment.kind, attachment.mime)
+        key = _category(attachment.kind, attachment.mime, attachment.file_name)
         counts[key] = counts.get(key, 0) + 1
     parts = []
     for key in _NOUNS:

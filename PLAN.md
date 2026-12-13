@@ -1042,7 +1042,8 @@ Jeder Meilenstein endet mit grünen Gates, einem Commit und aktualisierten Check
 2026-12-10), Modul `calendar` (Termine → Google Calendar, `docs/plans/calendar.md`, K1–K6
 umgesetzt 2026-12-10, Überblick in §13), IMAP-Quelle (`docs/plans/email-intake.md`),
 Off-site-Backup mit restic (Google Cloud Storage, externe Platte) und Backup-Überwachung in
-Telegram (`docs/plans/offsite-backup.md`, umgesetzt 2026-12-13).
+Telegram (`docs/plans/offsite-backup.md`, umgesetzt 2026-12-13), Kalenderdateien (`.ics`) ohne
+KI (`docs/plans/ics-import.md`, umgesetzt 2026-12-13).
 
 **Später (nur vorbereitet):**
 `notes` und `bookmarks`, wiederkehrende Buchungen (`recurring_rules` → `projected`), Konten und
