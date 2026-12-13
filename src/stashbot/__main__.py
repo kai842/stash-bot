@@ -18,6 +18,7 @@ import asyncio
 import getpass
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from stashbot import __version__
 from stashbot.config import Settings, load_settings
@@ -55,6 +56,12 @@ def _build_parser() -> argparse.ArgumentParser:
     hp = sub.add_parser("hash-password", help="Argon2id-Hash für web.password_hash erzeugen")
     hp.add_argument("--stdin", action="store_true", help="Passwort von stdin lesen")
     sub.add_parser("check-config", help="Konfiguration prüfen")
+    backup = sub.add_parser("backup", help="Backups prüfen")
+    backup_sub = backup.add_subparsers(dest="backup_command", required=True)
+    verify = backup_sub.add_parser(
+        "verify", help="Backup-Ordner prüfen (Datenbanken, Belege, Vault-Blobs; ohne Passphrase)"
+    )
+    verify.add_argument("path", help="Ordner, z. B. /var/backups/stashbot/latest")
     return parser
 
 
@@ -94,6 +101,15 @@ async def migrate(settings: Settings) -> list[str]:
     for module in modules:
         await module.prepare_storage(settings)
     return [f"{m.module} v{m.version}" for m in ran]
+
+
+def _cmd_backup_verify(path: Path) -> int:
+    from stashbot.backup_verify import verify_backup
+
+    report = verify_backup(path)
+    for line in report.lines():
+        print(line)
+    return 0 if report.ok else 1
 
 
 def _cmd_check_config(settings: Settings) -> int:
@@ -164,6 +180,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "hash-password":
         return _cmd_hash_password(args)
+    if args.command == "backup":  # works on a folder, needs no config (restore drill)
+        return _cmd_backup_verify(Path(args.path))
 
     try:
         settings = load_settings(args.config)

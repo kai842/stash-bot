@@ -1,0 +1,51 @@
+# Monthly restore drill of StashBot: restore the newest off-site snapshot of every target into
+# a temporary folder, check it (stashbot backup verify) and delete it again.
+# Started by stashbot-restore-test.timer. By hand: sudo systemctl start stashbot-restore-test
+# Log: journalctl -u stashbot-restore-test    See README "Probe-Wiederherstellung".
+#
+# Runs as root like stashbot-offsite (reads the restic password and the target files). The
+# restored data only lives in this service's private /var/tmp and is removed afterwards.
+
+[Unit]
+Description=StashBot restore drill (restic restore + verify)
+Wants=network-online.target
+After=network-online.target stashbot-offsite.service
+ConditionDirectoryNotEmpty=/etc/stashbot/offsite
+
+[Service]
+Type=oneshot
+Environment=BACKUP_DIR=/var/backups/stashbot
+Environment=STATUS_DIR=/opt/stashbot/data/backup-status
+Environment=OFFSITE_TARGETS_DIR=/etc/stashbot/offsite
+Environment=APP_DIR=/opt/stashbot
+ExecStart=/usr/bin/bash /opt/stashbot/deploy/restore-test.sh
+# Shares the restic cache with the off-site copy (both root, serialized by the backup lock).
+CacheDirectory=stashbot-offsite
+CacheDirectoryMode=0700
+TimeoutStartSec=6h
+Nice=10
+IOSchedulingClass=idle
+LimitCORE=0
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+# Read the backup lock and target files; restore owners and modes of the files.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=-/opt/stashbot/data/backup-status
+# External disk: restic writes a lock file into the repository while it reads.
+ReadWritePaths=-/mnt/stashbot-backup
+UMask=0077

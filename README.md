@@ -776,7 +776,9 @@ Der Bot prüft stündlich, was die Backup-Skripte zuletzt gemeldet haben
 - **✅ Backup wieder in Ordnung**, sobald es wieder läuft.
 
 Die Meldung nennt nur Ziel, Zeitpunkt und Grund (z. B. „restic backup fehlgeschlagen“) und das
-passende `journalctl`-Kommando. Den Stand aller Ziele zeigt auch die Status-Seite der Web-App.
+passende `journalctl`-Kommando. Die monatliche Probe-Wiederherstellung (Abschnitt 9.5) meldet
+sich als `restore-<ziel>` mit eigener Grenze von 40 Tagen. Den Stand aller Ziele zeigt auch die
+Status-Seite der Web-App.
 Abschalten: `backup.monitor = false`.
 
 ### 9.4 Wiederherstellen
@@ -810,7 +812,44 @@ sudo -E restic restore latest --target /var/backups/stashbot/restore
 # → als STAND wie oben zurückspielen.
 ```
 
-**Probe-Wiederherstellung** (einmal im Quartal empfohlen, ohne den Betrieb zu stören):
+Einen Stand prüfst du vor dem Zurückspielen ohne Passphrase: `sudo stashbot-admin backup verify
+<Stand>`, z. B. `/var/backups/stashbot/latest`. Das prüft Datenbanken, Belegdateien (Größe und
+Hash), Vault-Blobs, `vault.key` und `config.toml` und ändert nichts.
+
+### 9.5 Probe-Wiederherstellung und Notfallkarte
+
+Ein Backup ist erst dann etwas wert, wenn es sich wiederherstellen lässt – und wenn du die
+Passwörter dafür auch ohne diesen Server hast.
+
+**Automatische Probe (monatlich):** `stashbot-restore-test.timer` holt am 7. jedes Monats aus
+jedem externen Ziel den neuesten Stand mit `restic restore --verify` in einen temporären Ordner,
+prüft ihn mit `stashbot backup verify` und löscht ihn wieder. Das Ergebnis erscheint in der
+Backup-Überwachung als Ziel `restore-gcs`, `restore-usb` …: Schlägt die Probe fehl oder ist die
+letzte erfolgreiche älter als 40 Tage, schreibt der Bot. Ist die Platte nicht angeschlossen,
+wird sie übersprungen. Während der Probe liegen die Belege einige Minuten im Klartext in einem
+privaten Temp-Ordner des Dienstes (root); Vault-Dateien bleiben verschlüsselt.
+
+```bash
+sudo systemctl start stashbot-restore-test      # Probe sofort (dauert je nach Größe Minuten)
+journalctl -u stashbot-restore-test -n 30       # Ergebnis je Ziel
+systemctl list-timers stashbot-restore-test     # nächster Termin
+```
+
+**Notfallkarte:** Die Karte nennt, was du außerhalb des Servers brauchst (restic-Passwort,
+Vault-Passphrase oder Recovery-Key, Zugang zum Google-Konto), wo die Backups liegen, wie die
+letzten Läufe ausgingen und die Schritte zum Wiederherstellen. Sie enthält keine Geheimnisse.
+Ausdrucken oder in den Passwortmanager legen, nach Änderungen an den Zielen neu erzeugen:
+
+```bash
+sudo bash /opt/stashbot/deploy/emergency-card.sh            # Karte anzeigen
+sudo bash /opt/stashbot/deploy/emergency-card.sh --check    # Offline-Kopien prüfen
+```
+
+`--check` fragt restic-Passwort, Vault-Passphrase und Recovery-Key so ab, wie sie in deiner
+Offline-Kopie stehen, und sagt, ob sie stimmen (Enter überspringt). Nichts davon wird
+gespeichert. Einmal im Jahr wiederholen.
+
+**Probe von Hand mit Vault** (optional, zeigt zusätzlich, dass die Passphrase den Stand öffnet):
 
 ```bash
 STAND=$(sudo ls -d /var/backups/stashbot/20* | tail -n 1)
@@ -824,7 +863,7 @@ cd /opt/stashbot && sudo runuser -u stashbot -- env STASHBOT_CONFIG=/opt/stashbo
 sudo rm -rf /opt/stashbot/data/tmp/restore-test
 ```
 
-Zeigt `vault list` deine Einträge, ist das Backup brauchbar.
+Zeigt `vault list` deine Einträge, lässt sich auch der Vault des Stands öffnen.
 
 ---
 

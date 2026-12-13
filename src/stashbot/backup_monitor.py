@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from stashbot.clock import Clock, from_iso, to_iso
-from stashbot.config import BACKUP_TARGET_RE, Settings
+from stashbot.config import BACKUP_TARGET_RE, RESTORE_PREFIX, Settings
 from stashbot.core.db import Database
 from stashbot.core.messenger import Messenger
 from stashbot.core.module import JobSpec
@@ -48,6 +48,10 @@ CODE_TEXT = {
     "no_local_backup": "kein lokales Backup vorhanden",
     "config": "Ziel unvollständig eingerichtet",
     "not_reachable": "Ziel nicht erreichbar (Platte nicht angeschlossen?)",
+    "no_snapshot": "kein Stand im Ziel",
+    "no_space": "zu wenig Platz für die Probe",
+    "restore_failed": "Wiederherstellen fehlgeschlagen",
+    "verify_failed": "wiederhergestellter Stand fehlerhaft",
 }
 
 
@@ -63,7 +67,11 @@ class TargetStatus:
 
     @property
     def unit(self) -> str:
-        return "stashbot-backup" if self.target == "local" else "stashbot-offsite"
+        if self.target == "local":
+            return "stashbot-backup"
+        if self.target.startswith(RESTORE_PREFIX):
+            return "stashbot-restore-test"
+        return "stashbot-offsite"
 
 
 def _code(value: Any) -> str | None:
@@ -143,11 +151,12 @@ def _ago(now: datetime, moment: datetime) -> str:
 
 def describe(status: TargetStatus, now: datetime) -> str:
     """One line without HTML, e.g. for Telegram and the web app."""
-    success = (
-        f"letztes erfolgreiches Backup {_ago(now, status.last_success)}"
-        if status.last_success
-        else "noch kein erfolgreiches Backup"
-    )
+    drill = status.target.startswith(RESTORE_PREFIX)
+    if status.last_success:
+        last = "letzte erfolgreiche Probe" if drill else "letztes erfolgreiches Backup"
+        success = f"{last} {_ago(now, status.last_success)}"
+    else:
+        success = "noch keine erfolgreiche Probe" if drill else "noch kein erfolgreiches Backup"
     reason = CODE_TEXT.get(status.code or "", status.code or "")
     match status.problem:
         case "failed":

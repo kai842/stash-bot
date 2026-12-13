@@ -13,7 +13,7 @@ APP_DIR=/opt/stashbot
 SVC_USER=stashbot
 BACKUP_DIR=/var/backups/stashbot
 UNITS=(stashbot-bot.service stashbot-web.service stashbot-backup.service stashbot-backup.timer
-       stashbot-offsite.service)
+       stashbot-offsite.service stashbot-restore-test.service stashbot-restore-test.timer)
 
 die() { echo "FEHLER: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
@@ -130,14 +130,15 @@ for unit in "${UNITS[@]}"; do
     install -o root -g root -m 644 "$APP_DIR/deploy/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable --now stashbot-bot.service stashbot-web.service stashbot-backup.timer
+systemctl enable --now stashbot-bot.service stashbot-web.service stashbot-backup.timer \
+    stashbot-restore-test.timer
 sleep 8
 for unit in stashbot-bot stashbot-web; do
     systemctl is-active --quiet "$unit" || die "Dienst $unit laeuft nicht – journalctl -u $unit"
 done
 curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null || die "Web-App antwortet nicht auf /healthz"
 systemctl --no-pager --lines=5 status stashbot-bot stashbot-web || true
-systemctl list-timers --no-pager --no-legend stashbot-backup.timer
+systemctl list-timers --no-pager --no-legend stashbot-backup.timer stashbot-restore-test.timer
 
 step "Fertig"
 echo "Live-Log:     journalctl -u stashbot-bot -u stashbot-web -f"

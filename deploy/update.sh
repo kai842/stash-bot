@@ -13,7 +13,7 @@ SVC_USER=stashbot
 BACKUP_DIR=/var/backups/stashbot
 SERVICES=(stashbot-bot stashbot-web)
 UNITS=(stashbot-bot.service stashbot-web.service stashbot-backup.service stashbot-backup.timer
-       stashbot-offsite.service)
+       stashbot-offsite.service stashbot-restore-test.service stashbot-restore-test.timer)
 
 die() { echo "FEHLER: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
@@ -93,7 +93,7 @@ for unit in "${UNITS[@]}"; do
     fi
 done
 systemctl daemon-reload
-systemctl enable --quiet --now stashbot-backup.timer
+systemctl enable --quiet --now stashbot-backup.timer stashbot-restore-test.timer
 
 # --- Start + health check ----------------------------------------------------------------
 step "Start"

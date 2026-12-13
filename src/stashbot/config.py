@@ -307,6 +307,11 @@ class WebSettings(BaseModel):
 BACKUP_TARGET_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 
 
+# Status targets of the monthly restore drill (deploy/restore-test.sh): "restore-<target>".
+RESTORE_PREFIX = "restore-"
+RESTORE_MAX_AGE_HOURS = 40 * 24
+
+
 def _default_expected_backups() -> list[str]:
     return ["local"]
 
@@ -341,7 +346,8 @@ class BackupSettings(BaseModel):
         return value
 
     def max_age(self, target: str) -> int:
-        return self.target_max_age_hours.get(target, self.max_age_hours)
+        default = RESTORE_MAX_AGE_HOURS if target.startswith(RESTORE_PREFIX) else self.max_age_hours
+        return self.target_max_age_hours.get(target, default)
 
     def notify_chat(self, allowed_chat_ids: list[int]) -> int | None:
         if self.notify_chat_id:

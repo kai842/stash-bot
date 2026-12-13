@@ -112,6 +112,9 @@ def test_backup_settings_validation() -> None:
     assert BackupSettings(expected=[" GCS ", "local", "gcs"]).expected == ["gcs", "local"]
     assert BackupSettings(target_max_age_hours={"usb": 336}).max_age("usb") == 336
     assert BackupSettings().max_age("gcs") == 48
+    # restore drill: monthly, so 40 days unless configured
+    assert BackupSettings().max_age("restore-gcs") == 960
+    assert BackupSettings(target_max_age_hours={"restore-usb": 2000}).max_age("restore-usb") == 2000
     with pytest.raises(ValidationError):
         BackupSettings(expected=["../etc"])
     with pytest.raises(ValidationError):
@@ -203,3 +206,18 @@ async def test_monitor_off(core_db: Database, tmp_path: Path) -> None:
         settings(tmp_path, monitor=False), core_db, FrozenClock(NOW), FakeMessenger()
     )
     assert monitor.jobs() == []
+
+
+def test_restore_drill_status(tmp_path: Path) -> None:
+    s = settings(tmp_path)
+    write(s, "local", "ok", at=NOW, last=NOW)
+    day = timedelta(days=1)
+    write(s, "restore-gcs", "ok", at=NOW - 30 * day, last=NOW - 30 * day)
+    write(s, "restore-usb", "failed", at=NOW, last=NOW - 41 * day, code="verify_failed")
+    statuses = {st.target: st for st in evaluate(s, NOW)}
+    assert statuses["restore-gcs"].problem is None  # 30 days are fine for a monthly drill
+    assert statuses["restore-usb"].unit == "stashbot-restore-test"
+    assert describe(statuses["restore-usb"], NOW) == (
+        "letzter Lauf fehlgeschlagen (wiederhergestellter Stand fehlerhaft), "
+        "letzte erfolgreiche Probe vor 41 Tagen"
+    )

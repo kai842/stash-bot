@@ -1,4 +1,4 @@
-"""``stashbot vault init|passwd|recover|list|export|delete|verify`` – emergency access via SSH.
+"""``stashbot vault init|passwd|recover|list|export|delete|verify|check`` – via SSH.
 
 Run as the service user: ``sudo -u stashbot /opt/stashbot/.venv/bin/stashbot vault list``.
 """
@@ -21,6 +21,7 @@ from stashbot.modules.vault.crypto import (
     VaultCryptoError,
     format_recovery_key,
     parse_recovery_key,
+    public_key_of,
 )
 from stashbot.modules.vault.keyfile import (
     KeyFileError,
@@ -234,6 +235,40 @@ def cmd_delete(settings: Settings, args: argparse.Namespace) -> int:
     return asyncio.run(run())
 
 
+def cmd_check(settings: Settings, args: argparse.Namespace) -> int:
+    """Check the offline copies: passphrase and/or recovery key against vault.key (Notfallkarte).
+
+    Both stay in RAM; nothing is decrypted beyond the private key, nothing is written."""
+    keyfile = read_keyfile(settings.storage.vault_key_path)
+    checked = failed = 0
+    passphrase = prompt_secret("Vault-Passphrase (Enter = überspringen): ")
+    if passphrase:
+        checked += 1
+        try:
+            keyfile.unlock(passphrase)
+        except InvalidPassphraseError:
+            failed += 1
+            print("❌ Passphrase falsch.")
+        else:
+            print("✅ Passphrase stimmt.")
+    recovery = prompt_secret("Recovery-Key (Enter = überspringen): ")
+    if recovery:
+        checked += 1
+        try:
+            matches = public_key_of(parse_recovery_key(recovery)) == keyfile.public_key_raw
+        except VaultCryptoError:
+            matches = False
+        if matches:
+            print("✅ Recovery-Key passt zu diesem Vault.")
+        else:
+            failed += 1
+            print("❌ Recovery-Key passt nicht zu diesem Vault.")
+    if not checked:
+        _err("Nichts geprüft.")
+        return 1
+    return 1 if failed else 0
+
+
 def cmd_verify(settings: Settings, args: argparse.Namespace) -> int:
     async def run() -> int:
         store = await _open_store(settings)
@@ -280,3 +315,4 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     delete.add_argument("id", help="ID-Präfix (mind. 4 Zeichen)")
     delete.add_argument("--yes", action="store_true", help="ohne Rückfrage")
     add("verify", cmd_verify, "Blobs prüfen (ohne Passphrase)")
+    add("check", cmd_check, "Offline-Kopie von Passphrase/Recovery-Key prüfen")
