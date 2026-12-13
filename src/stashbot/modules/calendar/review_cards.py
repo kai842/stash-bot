@@ -9,8 +9,9 @@ ok     confirm (asks for title/date first if missing)
 ti     enter title
 da     enter date
 tm     enter time (or "ganztägig")
-en     enter end time
+en     enter the end (time, last day, or both)
 lo     enter place
+cal    switch the target calendar (only with calendar.calendars)
 src    send the source (photo/PDF/text), deleted after 10 min
 add    add another event to the same input
 del    delete the draft (↩️ until the round ends)
@@ -73,6 +74,27 @@ def end_of(event: CalEvent, default_minutes: int) -> str | None:
     return (start + timedelta(minutes=default_minutes)).strftime("%H:%M")
 
 
+def days(event: CalEvent) -> int:
+    """Number of days the event covers (1 for a single day)."""
+    if not event.date or not event.end_date:
+        return 1
+    return (date.fromisoformat(event.end_date) - date.fromisoformat(event.date)).days + 1
+
+
+def when_text(event: CalEvent, default_minutes: int) -> str:
+    """The date line: one day with its time, or first and last day."""
+    first = format_date(event.date) or ""
+    last = format_date(event.end_date)
+    if last is None:
+        return f"{first} · 🕐 {time_text(event, default_minutes)}"
+    if event.start_time is None:
+        return f"{first} – {last} · ganztägig ({days(event)} Tage)"
+    if event.end_time:
+        return f"{first} {event.start_time} – {last} {event.end_time}"
+    end = end_of(event, default_minutes)
+    return f"{first} {event.start_time} – {last} {end} <i>(Ende geschätzt)</i>"
+
+
 def time_text(event: CalEvent, default_minutes: int) -> str:
     if event.start_time is None:
         return "ganztägig"
@@ -87,6 +109,7 @@ def render_text(
     *,
     default_minutes: int,
     note: str | None = None,
+    calendar_name: str | None = None,
 ) -> str:
     title = html.escape(event.title) if event.title else "<b>Titel fehlt</b>"
     lines = [f"📅 <b>{ref(event)}</b> · {title}"]
@@ -96,7 +119,9 @@ def render_text(
     if when is None:
         lines.append("🗓️ <b>Datum fehlt</b>")
     else:
-        lines.append(f"🗓️ {when} · 🕐 {time_text(event, default_minutes)}")
+        lines.append(f"🗓️ {when_text(event, default_minutes)}")
+    if calendar_name:
+        lines.append(f"📒 {html.escape(calendar_name)}")
     if event.location:
         lines.append(f"📍 {html.escape(event.location)}")
     if event.notes:
@@ -130,9 +155,10 @@ def render_text(
     return "\n".join(lines)
 
 
-def card_keyboard(event: CalEvent) -> Keyboard:
+def card_keyboard(event: CalEvent, calendar_name: str | None = None) -> Keyboard:
+    """``calendar_name`` only when there is a choice of calendars (adds the 📒 row)."""
     eid = event.id
-    return [
+    rows: list[list[Button]] = [
         [
             Button("✅ Übernehmen", cb(PREFIX, "ok", eid)),
             Button("✏️ Titel", cb(PREFIX, "ti", eid)),
@@ -149,6 +175,9 @@ def card_keyboard(event: CalEvent) -> Keyboard:
             Button("🗑️ Löschen", cb(PREFIX, "del", eid)),
         ],
     ]
+    if calendar_name:
+        rows.append([Button(f"📒 {calendar_name} ⇄", cb(PREFIX, "cal", eid))])
+    return rows
 
 
 def rejected(event: CalEvent) -> bool:
@@ -184,7 +213,8 @@ def header_text(count: int, incomplete: int, waiting: int) -> str:
         lines.append(f"✏️ {incomplete}× Titel oder Datum fehlt")
     lines.append(
         "Korrigieren: auf eine Karte antworten oder z. B. "
-        f"<code>#{NUMBER_PREFIX}2 14:30</code> schreiben. Ohne Uhrzeit = ganztägig."
+        f"<code>#{NUMBER_PREFIX}2 14:30</code> schreiben. Ohne Uhrzeit = ganztägig, mehrere "
+        f"Tage: <code>#{NUMBER_PREFIX}2 1.2.–7.2.</code>"
     )
     if waiting == 1:
         lines.append("⏳ 1 Termin-Eingang ist noch in Analyse – er kommt später.")

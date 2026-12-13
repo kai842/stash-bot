@@ -10,8 +10,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from stashbot.modules.calendar.models import EventDraft, EventExtraction, ExtractedEvent
-from stashbot.modules.calendar.parse import next_occurrence, parse_clock, parse_date, safe_date
+from stashbot.modules.calendar.models import (
+    EventDraft,
+    EventExtraction,
+    ExtractedEvent,
+    normalize_span,
+)
+from stashbot.modules.calendar.parse import (
+    MAX_SPAN,
+    next_occurrence,
+    parse_clock,
+    parse_date,
+    safe_date,
+)
 
 FAR_FUTURE = timedelta(days=2 * 365)
 LOW_CONFIDENCE = 0.5
@@ -73,6 +84,26 @@ def resolve_date(event: ExtractedEvent, today: date) -> tuple[date | None, str |
     return None, None  # the card says "Datum fehlt"
 
 
+def resolve_end_date(event: ExtractedEvent, start: date | None) -> tuple[date | None, str | None]:
+    """The last day of a multi-day event (after ``start``) and, if it was odd, a warning."""
+    if event.end_day is None or start is None:
+        return None, None
+    if event.end_month is None:  # only a day: this month, or the next one ("28.–3.")
+        last = safe_date(start.year, start.month, event.end_day)
+        if last is None or last < start:
+            year, month = (start.year, start.month + 1) if start.month < 12 else (start.year + 1, 1)
+            last = safe_date(year, month, event.end_day)
+    elif event.end_year is not None:
+        last = safe_date(event.end_year, event.end_month, event.end_day)
+    else:
+        last = next_occurrence(event.end_day, event.end_month, start)
+    if last is None:
+        return None, "Enddatum ungültig – eintägig angenommen."
+    if last < start or last - start > MAX_SPAN:
+        return None, "Enddatum unklar – eintägig angenommen."
+    return (last if last > start else None), None
+
+
 def _draft(event: ExtractedEvent, today: date) -> EventDraft:
     warnings: list[str] = []
     when, problem = resolve_date(event, today)
@@ -86,16 +117,22 @@ def _draft(event: ExtractedEvent, today: date) -> EventDraft:
     start = parse_clock(event.start_time) if event.start_time else None
     if event.start_time and start is None:
         warnings.append("Uhrzeit unklar – ganztägig angenommen.")
+    last, problem = resolve_end_date(event, when)
+    if problem:
+        warnings.append(problem)
     end = parse_clock(event.end_time) if event.end_time and start else None
-    if end is not None and start is not None and end <= start:
+    if last is None and end is not None and start is not None and end <= start:
         warnings.append("Ende vor Beginn – Ende verworfen.")
-        end = None
+    end_date, end = normalize_span(
+        when.isoformat() if when else None, last.isoformat() if last else None, start, end
+    )
     if event.confidence < LOW_CONFIDENCE:
         warnings.append("Unsicher erkannt – bitte prüfen.")
 
     return EventDraft(
         title=event.title,
         date=when.isoformat() if when else None,
+        end_date=end_date,
         start_time=start,
         end_time=end,
         location=event.location,

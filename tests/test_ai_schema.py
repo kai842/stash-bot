@@ -92,6 +92,7 @@ async def test_upgrade_of_a_production_database(tmp_path: Path, clock: FrozenClo
             ("finance", 6),
             ("calendar", 1),
             ("calendar", 2),
+            ("calendar", 3),
             ("ai", 1),
         ]
         job = await db.fetch_one("SELECT module FROM ai_batch_jobs")

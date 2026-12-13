@@ -103,6 +103,9 @@ class ExtractedEvent(BaseModel):
     relative: str | None = None
     start_time: str | None = None
     end_time: str | None = None
+    end_day: int | None = None  # last day of a multi-day event
+    end_month: int | None = None
+    end_year: int | None = None
     location: str | None = None
     notes: str | None = None
     marked: bool = False
@@ -124,17 +127,17 @@ class ExtractedEvent(BaseModel):
     def _cut(cls, value: Any, info: ValidationInfo) -> str | None:
         return _text(value, LIMITS[info.field_name or ""])
 
-    @field_validator("day", mode="before")
+    @field_validator("day", "end_day", mode="before")
     @classmethod
     def _day(cls, value: Any) -> int | None:
         return _in_range(value, 1, 31)
 
-    @field_validator("month", mode="before")
+    @field_validator("month", "end_month", mode="before")
     @classmethod
     def _month(cls, value: Any) -> int | None:
         return _in_range(value, 1, 12)
 
-    @field_validator("year", mode="before")
+    @field_validator("year", "end_year", mode="before")
     @classmethod
     def _year(cls, value: Any) -> int | None:
         if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 100:
@@ -198,6 +201,20 @@ EVENT_TRANSITIONS: dict[EventStatus, frozenset[EventStatus]] = {
 }
 
 
+def normalize_span(
+    day: str | None, end_date: str | None, start_time: str | None, end_time: str | None
+) -> tuple[str | None, str | None]:
+    """Valid ``(end_date, end_time)`` for an event: an end day after the start or None; an end
+    time only with a start time, and on a single day only after the start."""
+    if end_date is not None and (day is None or end_date <= day):
+        end_date = None
+    if start_time is None:
+        return end_date, None
+    if end_date is None and end_time is not None and end_time <= start_time:
+        end_time = None
+    return end_date, end_time
+
+
 @dataclass(frozen=True)
 class EventDraft:
     """A resolved event before it is stored (``cal_events`` row without ids/timestamps)."""
@@ -213,6 +230,7 @@ class EventDraft:
     mark_kind: str | None
     confidence: float | None
     warning: str | None
+    end_date: str | None = None  # last day of a multi-day event (None = one day)
 
 
 @dataclass(frozen=True)
@@ -239,6 +257,8 @@ class CalEvent:
     last_sync_error: str | None = None
     synced_at: str | None = None
     updated_at: str | None = None
+    end_date: str | None = None  # last day of a multi-day event (None = same day as ``date``)
+    calendar_id: str | None = None  # Google calendar; None = calendar.calendar_id
 
     @property
     def all_day(self) -> bool:

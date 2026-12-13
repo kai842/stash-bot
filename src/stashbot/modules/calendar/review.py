@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from stashbot.ai.client import LLMUnavailableError
+from stashbot.config import CalendarSettings
 from stashbot.core.chat_state import ChatState
 from stashbot.core.intake import IntakeItem
 from stashbot.core.messenger import Keyboard
@@ -32,11 +33,12 @@ from stashbot.modules.calendar.correction import (
     parse_correction,
 )
 from stashbot.modules.calendar.google import GoogleError
-from stashbot.modules.calendar.models import CalEvent
+from stashbot.modules.calendar.models import CalEvent, normalize_span
 from stashbot.modules.calendar.parse import (
+    MAX_SPAN,
     is_clear,
-    parse_clock,
-    parse_date,
+    parse_date_range,
+    parse_end_input,
     parse_time_input,
 )
 from stashbot.modules.calendar.review_cards import ref
@@ -61,20 +63,21 @@ REF_RE = re.compile(r"#T(\d{1,3})\b", re.IGNORECASE)
 ASK = {
     "title": "Welcher Titel gilt für {ref}? (z. B. <code>Zahnarzt Dr. Weber</code>)",
     "date": "Welches Datum gilt für {ref}? (z. B. <code>12.3.</code>, <code>morgen</code>, "
-    "<code>nächsten Dienstag</code>)",
+    "<code>nächsten Dienstag</code> – mehrere Tage: <code>1.2.–7.2.</code>)",
     "time": "Welche Uhrzeit gilt für {ref}? (z. B. <code>14:30</code>, <code>14-16 Uhr</code> – "
     "oder <code>ganztägig</code>)",
-    "end": "Bis wann geht {ref}? (z. B. <code>16:00</code> – <code>-</code> = Standarddauer)",
+    "end": "Bis wann geht {ref}? (z. B. <code>16:00</code>, letzter Tag <code>7.2.</code> oder "
+    "<code>3.2. 17:00</code> – <code>-</code> = ein Tag, Standarddauer)",
     "location": "Wo findet {ref} statt? (<code>-</code> = kein Ort)",
 }
 BAD_INPUT = {
     "title": "Bitte einen Titel schreiben – /cancel bricht ab.",
-    "date": "Das verstehe ich nicht als Datum. Bitte z. B. <code>12.3.</code> oder "
-    "<code>morgen</code> – /cancel bricht ab.",
+    "date": "Das verstehe ich nicht als Datum. Bitte z. B. <code>12.3.</code>, "
+    "<code>morgen</code> oder <code>1.2.–7.2.</code> – /cancel bricht ab.",
     "time": "Das verstehe ich nicht als Uhrzeit. Bitte z. B. <code>14:30</code>, "
     "<code>14-16 Uhr</code> oder <code>ganztägig</code> – /cancel bricht ab.",
-    "end": "Das Ende muss eine Uhrzeit nach dem Beginn sein, z. B. <code>16:00</code> – "
-    "/cancel bricht ab.",
+    "end": "Das Ende muss nach dem Beginn liegen, z. B. <code>16:00</code>, <code>7.2.</code> "
+    "oder <code>3.2. 17:00</code> – /cancel bricht ab.",
 }
 ACTIONS = {"ti": "title", "da": "date", "tm": "time", "en": "end", "lo": "location"}
 STATUS_ANSWERS = {
@@ -142,14 +145,16 @@ class CalendarReview:
 
     async def render(self, event: CalEvent, *, note: str | None = None) -> tuple[str, Keyboard]:
         cal_input = await self._repo.input(event.input_id) if event.input_id else None
+        calendar = self.calendar_name(event)
         text = review_cards.render_text(
             event,
             cal_input,
             default_minutes=self._ctx.settings.calendar.default_duration_minutes,
             note=note,
+            calendar_name=calendar,
         )
         if event.status == "draft":
-            return text, review_cards.card_keyboard(event)
+            return text, review_cards.card_keyboard(event, calendar)
         if event.status == "deleted" and await self._round_open(event):
             return text, review_cards.deleted_keyboard(event)
         if event.status == "synced":
@@ -157,6 +162,24 @@ class CalendarReview:
         if review_cards.rejected(event):
             return text, review_cards.retry_keyboard(event)
         return text, []
+
+    def calendar_name(self, event: CalEvent) -> str | None:
+        """Name of the target calendar – only when there is a choice (``calendar.calendars``)."""
+        settings = self._ctx.settings.calendar
+        if not settings.choices():
+            return None
+        return settings.name_of(event.calendar_id) or "anderer Kalender"
+
+    def next_calendar(self, event: CalEvent) -> tuple[str, str] | None:
+        """The calendar after the current one (📒 cycles through ``calendar.calendars``)."""
+        settings: CalendarSettings = self._ctx.settings.calendar
+        choices = settings.choices()
+        if not choices:
+            return None
+        current = event.calendar_id or settings.calendar_id
+        ids = [calendar_id for _, calendar_id in choices]
+        index = ids.index(current) + 1 if current in ids else 0
+        return choices[index % len(choices)]
 
     async def _round_open(self, event: CalEvent) -> bool:
         if event.review_round_id is None:
@@ -295,6 +318,14 @@ class CalendarReview:
                 answer = await self._confirm_or_ask(event, cal_event)
             case "ti" | "da" | "tm" | "en" | "lo":
                 await self.ask(event.chat_id, event.message_id, cal_event, ACTIONS[op])
+            case "cal":
+                target = self.next_calendar(cal_event)
+                if target is None:
+                    answer = "Nur ein Kalender eingerichtet (calendar.calendars)."
+                else:
+                    await self._repo.update_event(cal_event.id, calendar_id=target[1])
+                    log.info("Calendar: Termin %d – Kalender gewechselt", cal_event.id)
+                    answer = f"📒 {target[0]}"
             case "add":
                 answer = "➕ Neuer Termin – erst den Titel."
                 await self._add(event, cal_event)
@@ -468,12 +499,11 @@ class CalendarReview:
                 raise InputError(BAD_INPUT["title"])
             return Change({"title": title}, f"Titel „{title}“")
         if action == "date":
-            day = parse_date(value, self._today())
-            if day is None:
+            span = parse_date_range(value, self._today())
+            if span is None:
                 raise InputError(BAD_INPUT["date"])
-            return Change(
-                {"date": day.isoformat()}, f"Datum {review_cards.format_date(day.isoformat())}"
-            )
+            fields = dated(cal_event, span.start, span.end)
+            return Change(fields, f"Datum {date_label(fields['date'], fields['end_date'])}")
         if action == "time":
             parsed = parse_time_input(value)
             if parsed is None:
@@ -481,21 +511,13 @@ class CalendarReview:
             if parsed.start is None:
                 return Change({"start_time": None, "end_time": None}, "ganztägig")
             end = parsed.end
-            if end is None and cal_event.end_time and cal_event.end_time > parsed.start:
-                end = cal_event.end_time
+            if end is None and cal_event.end_time:
+                end = cal_event.end_time  # kept if still after the start (or on a later day)
+            _, end = normalize_span(cal_event.date, cal_event.end_date, parsed.start, end)
             label = f"Uhrzeit {parsed.start}" + (f"–{end}" if end else "")
             return Change({"start_time": parsed.start, "end_time": end}, label)
         if action == "end":
-            if is_clear(value):
-                return Change({"end_time": None}, "Ende: Standarddauer")
-            end = parse_clock(value)
-            if cal_event.start_time is None:
-                raise InputError(
-                    "Erst eine Uhrzeit setzen (🕐) – ganztägige Termine haben kein Ende."
-                )
-            if end is None or end <= cal_event.start_time:
-                raise InputError(BAD_INPUT["end"])
-            return Change({"end_time": end}, f"Ende {end}")
+            return self._parse_end(cal_event, value)
         if action == "location":
             if is_clear(value):
                 return Change({"location": None}, "Ort entfernt")
@@ -504,6 +526,34 @@ class CalendarReview:
                 raise InputError("Bitte einen Ort schreiben – <code>-</code> = kein Ort.")
             return Change({"location": place}, f"Ort {place}")
         raise InputError("Unbekannte Eingabe.")
+
+    def _parse_end(self, cal_event: CalEvent, value: str) -> Change:
+        if not cal_event.date:
+            raise InputError("Erst ein Datum setzen (📅).")
+        first = date.fromisoformat(cal_event.date)
+        parsed = parse_end_input(value, first)
+        if parsed is None:
+            raise InputError(BAD_INPUT["end"])
+        if parsed.clear:
+            return Change({"end_date": None, "end_time": None}, "Ende: ein Tag, Standarddauer")
+        last = parsed.day if parsed.day is not None else _date_or_none(cal_event.end_date)
+        if last is not None and (last < first or last - first > MAX_SPAN):
+            raise InputError(BAD_INPUT["end"])
+        end_date = last.isoformat() if last is not None and last > first else None
+        clock = parsed.clock
+        if clock is not None and cal_event.start_time is None:
+            raise InputError(
+                "Erst eine Uhrzeit setzen (🕐) – ganztägig gibt es nur einen letzten Tag."
+            )
+        if clock is None and parsed.day is not None:
+            clock = cal_event.end_time  # "7.2.": the last day changes, the end time stays
+        if clock is not None and end_date is None and clock <= (cal_event.start_time or ""):
+            raise InputError(BAD_INPUT["end"])
+        end_date, clock = normalize_span(cal_event.date, end_date, cal_event.start_time, clock)
+        label = "Ende " + " ".join(p for p in (review_cards.format_date(end_date), clock) if p)
+        if end_date is None and clock is None:
+            label = "Ende: ein Tag"
+        return Change({"end_date": end_date, "end_time": clock}, label)
 
     async def handle_input(self, state: ChatState, item: IntakeItem) -> None:
         messenger = self._ctx.messenger
@@ -639,9 +689,11 @@ class CalendarReview:
             return None
         target = events[0]
         number = target.review_number or target.id
-        day = parse_date(instruction, self._today())
-        if day is not None:
-            return CorrectionResult(patches=[EventPatch(ref=number, date=day)])
+        span = parse_date_range(instruction, self._today())
+        if span is not None:
+            return CorrectionResult(
+                patches=[EventPatch(ref=number, date=span.start, end_date=span.end)]
+            )
         parsed = parse_time_input(instruction)
         if parsed is not None and not is_clear(instruction):
             if parsed.start is None:
@@ -663,8 +715,9 @@ class CalendarReview:
         except LLMUnavailableError:
             await messenger.send_text(item.chat_id, NO_AI, reply_to=reply_to)
             return None
-        drafts = [draft(e, e.review_number or e.id) for e in events]
-        request = correction_request(drafts, text, self._today())
+        drafts = [draft(e, e.review_number or e.id, self.calendar_name(e)) for e in events]
+        calendars = [name for name, _ in self._ctx.settings.calendar.choices()]
+        request = correction_request(drafts, text, self._today(), calendars)
         try:
             response = await client.generate(model, request)
         except Exception as exc:
@@ -702,9 +755,16 @@ class CalendarReview:
         if patch.title is not None:
             updates["title"] = patch.title
             labels.append("Titel")
+        day, end_date = cal_event.date, cal_event.end_date
         if patch.date is not None:
-            updates["date"] = patch.date.isoformat()
-            labels.append(f"Datum {review_cards.format_date(updates['date'])}")
+            fields = dated(cal_event, patch.date, patch.end_date)
+            day, end_date = fields["date"], fields["end_date"]
+            labels.append(f"Datum {date_label(day, end_date)}")
+        elif patch.end_date is not None and day is not None:
+            end_date = patch.end_date.isoformat()
+            if end_date <= day:
+                end_date = None
+            labels.append(f"bis {review_cards.format_date(end_date or day)}")
         start = cal_event.start_time
         end = cal_event.end_time
         if patch.all_day:
@@ -717,10 +777,16 @@ class CalendarReview:
             end = patch.end_time
             if "Uhrzeit" not in " ".join(labels):
                 labels.append(f"Ende {end}")
-        if start is None or (end is not None and end <= start):
-            end = None
+        end_date, end = normalize_span(day, end_date, start, end)
+        if day != cal_event.date or end_date != cal_event.end_date:
+            updates.update(date=day, end_date=end_date)
         if (start, end) != (cal_event.start_time, cal_event.end_time):
             updates.update(start_time=start, end_time=end)
+        if patch.calendar is not None:
+            target = self._calendar_by_name(patch.calendar)
+            if target is not None and target[1] != cal_event.calendar_id:
+                updates["calendar_id"] = target[1]
+                labels.append(f"Kalender {target[0]}")
         if patch.location is not None:
             updates["location"] = patch.location
             labels.append("Ort")
@@ -733,6 +799,13 @@ class CalendarReview:
             log.info("Calendar: Korrektur an Termin %d (%d Felder)", cal_event.id, len(updates))
         return labels
 
+    def _calendar_by_name(self, name: str) -> tuple[str, str] | None:
+        wanted = name.strip().casefold()
+        for label, calendar_id in self._ctx.settings.calendar.choices():
+            if label.casefold() == wanted:
+                return label, calendar_id
+        return None
+
     async def _resend(self, event_id: int, chat_id: int, reply_to: int | None, note: str) -> None:
         """After a correction the card moves to the bottom of the chat (old one is removed)."""
         for chat, message in await self._ctx.bot_messages.messages_for(
@@ -743,3 +816,21 @@ class CalendarReview:
         cal_event = await self._repo.event(event_id)
         if cal_event is not None:
             await self.send_card(cal_event, chat_id, reply_to=reply_to, note=note)
+
+
+def _date_or_none(value: str | None) -> date | None:
+    return date.fromisoformat(value) if value else None
+
+
+def dated(event: CalEvent, start: date, end: date | None) -> dict[str, str | None]:
+    """New first (and last) day. Without a new last day a multi-day event keeps its length."""
+    if end is None and event.date and event.end_date:
+        end = start + (date.fromisoformat(event.end_date) - date.fromisoformat(event.date))
+    end_date = end.isoformat() if end is not None and end > start else None
+    return {"date": start.isoformat(), "end_date": end_date}
+
+
+def date_label(day: str | None, end_date: str | None) -> str:
+    first = review_cards.format_date(day) or ""
+    last = review_cards.format_date(end_date)
+    return f"{first}–{last}" if last else first

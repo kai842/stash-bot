@@ -5,7 +5,7 @@ AI's output, and nothing of the content reaches the log. Times are converted to 
 zone; a floating time (no zone) is taken as it is.
 
 - **Serientermin** (RRULE): only the next occurrence from ``today`` on (else the first one).
-- **Mehrtägig**: the first day; the card says until when.
+- **Mehrtägig**: first and last day (``end_date``); more than half a year: the first day only.
 - **Abgesagt** (``METHOD:CANCEL`` or ``STATUS:CANCELLED``): no draft, only a note.
 - Changed single occurrences of a series (``RECURRENCE-ID``) are left out next to their series.
 """
@@ -20,7 +20,8 @@ from typing import Any
 import icalendar
 from dateutil.rrule import rrulestr
 
-from stashbot.modules.calendar.models import LIMITS, MAX_EVENTS, EventDraft, _text
+from stashbot.modules.calendar.models import LIMITS, MAX_EVENTS, EventDraft, _text, normalize_span
+from stashbot.modules.calendar.parse import MAX_SPAN
 from stashbot.modules.calendar.resolve import FAR_FUTURE, Resolution
 
 MAX_ICS_BYTES = 1024 * 1024
@@ -196,21 +197,26 @@ def _draft(found: _Found, tz: tzinfo, today: date) -> EventDraft:
     all_day = not isinstance(found.start, datetime)
     start_time = None if all_day else f"{found.start:%H:%M}"
     end_time = None
+    last: date | None = None
     if found.end is not None:
         if all_day:
             last = _day(found.end) - timedelta(days=1)  # DTEND of an all-day event is exclusive
-            if last > day:
-                warnings.append(f"Mehrtägig bis {last:%d.%m.%Y} – nur der erste Tag.")
         elif isinstance(found.end, datetime) and isinstance(found.start, datetime):
-            end_day = found.end.date()
-            until_midnight = end_day == day + timedelta(days=1) and found.end.time() == time()
-            if end_day == day and found.end > found.start:
+            last = found.end.date()
+            if last == day + timedelta(days=1) and found.end.time() == time():
+                last = day  # until midnight: one day without an end time
+            elif found.end > found.start:
                 end_time = f"{found.end:%H:%M}"
-            elif end_day > day and not until_midnight:  # until midnight: simply no end time
-                warnings.append(f"Mehrtägig bis {end_day:%d.%m.%Y} – nur der erste Tag.")
+    if last is not None and last - day > MAX_SPAN:
+        warnings.append(f"Geht bis {last:%d.%m.%Y} – nur der erste Tag übernommen.")
+        last, end_time = None, None
+    end_date, end_time = normalize_span(
+        day.isoformat(), last.isoformat() if last else None, start_time, end_time
+    )
     return EventDraft(
         title=found.title,
         date=day.isoformat(),
+        end_date=end_date,
         start_time=start_time,
         end_time=end_time,
         location=found.location,

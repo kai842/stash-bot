@@ -30,7 +30,17 @@ INPUT_UPDATABLE = frozenset(
 
 
 EVENT_UPDATABLE = frozenset(
-    {"title", "date", "start_time", "end_time", "location", "notes", "warning"}
+    {
+        "title",
+        "date",
+        "end_date",
+        "start_time",
+        "end_time",
+        "location",
+        "notes",
+        "warning",
+        "calendar_id",
+    }
 )
 PLACEHOLDER_FAILED = "Analyse fehlgeschlagen – bitte Titel und Datum selbst eintragen."
 PLACEHOLDER_EMPTY = "Keine Termine erkannt – selbst ausfüllen oder löschen."
@@ -74,6 +84,8 @@ def _event(row: aiosqlite.Row) -> CalEvent:
         location=row["location"],
         notes=row["notes"],
         source_text=row["source_text"],
+        end_date=row["end_date"],
+        calendar_id=row["calendar_id"],
         marked=bool(row["marked"]),
         mark_kind=row["mark_kind"],
         confidence=row["confidence"],
@@ -202,14 +214,15 @@ class CalendarRepo:
                 return False
             for d in drafts:
                 await conn.execute(
-                    "INSERT INTO cal_events (input_id, status, title, date, start_time, end_time,"
-                    " location, notes, source_text, marked, mark_kind, confidence, warning,"
-                    " created_at, updated_at)"
-                    " VALUES (?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO cal_events (input_id, status, title, date, end_date, start_time,"
+                    " end_time, location, notes, source_text, marked, mark_kind, confidence,"
+                    " warning, created_at, updated_at)"
+                    " VALUES (?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         input_id,
                         d.title,
                         d.date,
+                        d.end_date,
                         d.start_time,
                         d.end_time,
                         d.location,

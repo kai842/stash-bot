@@ -169,11 +169,19 @@ def _default_all_day_reminders() -> list[int]:
     return [9540, 900]
 
 
+MAX_CALENDARS = 8
+MAX_CALENDAR_NAME = 24
+
+
 class CalendarSettings(BaseModel):
     # OAuth client of type "Desktop app" (docs/plans/calendar.md §4.6); only needed for Google.
     client_id: str | None = None
     client_secret: SecretStr | None = None
     calendar_id: str = "primary"
+    # Target calendars to choose from in the review ("📒"), name → Google calendar ID, e.g.
+    # { Privat = "primary", Familie = "abc…@group.calendar.google.com" }. Empty = only
+    # calendar_id. Only calendars you own (scope calendar.events.owned).
+    calendars: dict[str, str] = Field(default_factory=dict)
     default_duration_minutes: int = Field(default=60, ge=5, le=24 * 60)
     reminders_minutes: list[int] = Field(default_factory=_default_reminders)
     all_day_reminders_minutes: list[int] = Field(default_factory=_default_all_day_reminders)
@@ -189,6 +197,40 @@ class CalendarSettings(BaseModel):
             if not 0 <= minutes <= MAX_REMINDER_MINUTES:
                 raise ValueError(f"Erinnerung {minutes} min: erlaubt sind 0–{MAX_REMINDER_MINUTES}")
         return sorted(set(value), reverse=True)
+
+    @field_validator("calendars")
+    @classmethod
+    def _valid_calendars(cls, value: dict[str, str]) -> dict[str, str]:
+        cleaned: dict[str, str] = {}
+        for name, calendar_id in value.items():
+            label, target = " ".join(name.split()), calendar_id.strip()
+            if not 1 <= len(label) <= MAX_CALENDAR_NAME:
+                raise ValueError(f"Kalendername {name!r}: 1–{MAX_CALENDAR_NAME} Zeichen")
+            if not target or " " in target:
+                raise ValueError(f"Kalender {label!r}: ungültige Kalender-ID")
+            if label.casefold() in (n.casefold() for n in cleaned):
+                raise ValueError(f"Kalendername {label!r} doppelt")
+            cleaned[label] = target
+        if len(cleaned) > MAX_CALENDARS:
+            raise ValueError(f"höchstens {MAX_CALENDARS} Kalender")
+        return cleaned
+
+    def choices(self) -> list[tuple[str, str]]:
+        """Calendars for the review button, in order; empty = no choice (only calendar_id)."""
+        if not self.calendars:
+            return []
+        items = list(self.calendars.items())
+        if self.calendar_id not in self.calendars.values():
+            items.insert(0, ("Standard", self.calendar_id))
+        return items
+
+    def name_of(self, calendar_id: str | None) -> str | None:
+        """Display name of a calendar ID (None = the default calendar)."""
+        target = calendar_id or self.calendar_id
+        for name, value in self.choices():
+            if value == target:
+                return name
+        return None
 
 
 class EmailSettings(BaseModel):

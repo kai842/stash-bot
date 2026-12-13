@@ -83,6 +83,10 @@ finance.max_analysis_attempts = 3
 # ── Termine (Modul "calendar") ──────────────────────────────────────────────────────────
 # Zielkalender; "primary" = dein Hauptkalender.
 calendar.calendar_id = "primary"
+# Mehrere Zielkalender zur Auswahl in der Review-Karte (📒 wechselt), Name = Kalender-ID.
+# Die ID steht in Google Kalender unter Einstellungen → <Kalender> → „Kalender integrieren“.
+# Nur eigene Kalender (keine, die dir jemand freigegeben hat). Leer = nur calendar_id.
+# calendar.calendars = { Privat = "primary", Familie = "abc123…@group.calendar.google.com" }
 # Dauer, wenn nur eine Startzeit bekannt ist.
 calendar.default_duration_minutes = 60
 # Erinnerungen in Minuten vorher (höchstens 5, je 0–40320): 1 Woche, 1 Tag, 1 Stunde.

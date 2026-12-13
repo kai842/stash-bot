@@ -75,4 +75,10 @@ CALENDAR_MIGRATIONS: tuple[Migration, ...] = (
         "inputs from e-mail: subject and sender for the card",
         "ALTER TABLE cal_inputs ADD COLUMN source_label TEXT;",
     ),
+    Migration(
+        "calendar",
+        3,
+        "target calendar per event (end_date for multi-day events exists since v1)",
+        "ALTER TABLE cal_events ADD COLUMN calendar_id TEXT;",
+    ),
 )

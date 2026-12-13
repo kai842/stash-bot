@@ -112,6 +112,8 @@ def _cmd_check_config(settings: Settings) -> int:
         from stashbot.modules.calendar.cli import status_text
 
         print(f"  Google Kalender: {status_text(settings)}")
+        if names := [name for name, _ in settings.calendar.choices()]:
+            print(f"  Zielkalender:  {', '.join(names)} (📒 im Review)")
     from stashbot.sources.email import cli as email_cli
 
     print(f"  E-Mail-Eingang: {email_cli.status_text(settings)}")

@@ -9,8 +9,16 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from stashbot.modules.calendar.models import parse_extraction
-from stashbot.modules.calendar.parse import parse_clock, parse_date, parse_time_input
+from stashbot.modules.calendar.models import EventExtraction, parse_extraction
+from stashbot.modules.calendar.parse import (
+    DateRange,
+    EndInput,
+    parse_clock,
+    parse_date,
+    parse_date_range,
+    parse_end_input,
+    parse_time_input,
+)
 from stashbot.modules.calendar.resolve import NO_EVENTS, NO_MARKS, resolve
 
 TODAY = date(2026, 12, 9)  # a Wednesday
@@ -284,3 +292,64 @@ def test_prompts_mention_pointing() -> None:
     kinds = EXTRACTION_JSON_SCHEMA["properties"]["events"]["items"]["properties"]["mark_kind"]
     assert "pointed" in kinds["enum"]
     assert MARKS["pointed"] == "👉 gezeigt"
+
+
+# --- multi-day events ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end"),
+    [
+        ("1.2.–7.2.", date(2027, 2, 1), date(2027, 2, 7)),
+        ("1.2.-7.2.2027", date(2027, 2, 1), date(2027, 2, 7)),
+        ("1.–7.2.", date(2027, 2, 1), date(2027, 2, 7)),
+        ("vom 28.12. bis 3.1.", date(2026, 12, 28), date(2027, 1, 3)),
+        ("29.–3.1.", date(2026, 12, 29), date(2027, 1, 3)),
+        ("2027-02-01 - 2027-02-07", date(2027, 2, 1), date(2027, 2, 7)),
+        ("12.3.", date(2027, 3, 12), None),
+        ("1.2. bis 1.2.", date(2027, 2, 1), None),
+    ],
+)
+def test_parse_date_range(text: str, start: date, end: date | None) -> None:
+    assert parse_date_range(text, date(2026, 12, 9)) == DateRange(start, end)
+
+
+@pytest.mark.parametrize("text", ["5.2.-1.2.", "1.2.-", "bis 7.2.", "Urlaub"])
+def test_parse_date_range_refuses(text: str) -> None:
+    assert parse_date_range(text, date(2026, 12, 9)) is None
+
+
+def test_parse_end_input() -> None:
+    first = date(2027, 2, 1)
+    assert parse_end_input("16 Uhr", first) == EndInput(clock="16:00")
+    assert parse_end_input("7.2.", first) == EndInput(day=date(2027, 2, 7))
+    assert parse_end_input("bis 3.2. um 17 Uhr", first) == EndInput(
+        day=date(2027, 2, 3), clock="17:00"
+    )
+    assert parse_end_input("-", first) == EndInput(clear=True)
+    assert parse_end_input("irgendwann", first) is None
+
+
+@pytest.mark.parametrize(
+    ("overrides", "end_date", "warning"),
+    [
+        ({"end_day": 7, "end_month": 3}, "2027-03-07", None),
+        ({"end_day": 3}, "2027-03-03", None),  # day only: next month (start 28.2.)
+        ({"end_day": 2, "end_month": 3, "end_year": 2027}, "2027-03-02", None),
+        ({"end_day": 28, "end_month": 2}, None, None),  # = start day
+        ({"end_day": 31, "end_month": 2}, None, "Enddatum ungültig – eintägig angenommen."),
+        ({"end_day": 1, "end_month": 2, "end_year": 2027}, None, "Enddatum unklar"),
+    ],
+)
+def test_resolve_end_date(
+    overrides: dict[str, Any], end_date: str | None, warning: str | None
+) -> None:
+    extraction_ = EventExtraction.model_validate(
+        {"events": [event(day=28, month=2, start_time=None, **overrides)], "has_marks": False}
+    )
+    (draft,) = resolve(extraction_, date(2026, 12, 9)).drafts
+    assert draft.end_date == end_date
+    if warning:
+        assert draft.warning is not None and warning in draft.warning
+    else:
+        assert draft.warning is None

@@ -52,9 +52,11 @@ def correction(*patches: dict[str, Any], add: list[Any] | None = None, message: 
                 "date",
                 "start_time",
                 "end_time",
+                "end_date",
                 "all_day",
                 "location",
                 "notes_append",
+                "calendar",
                 "delete",
             ),
         )
@@ -218,7 +220,7 @@ async def test_field_buttons(env: Env) -> None:
 
     await env.tap("en", 1)
     await env.say("8:00", message_id=92)
-    assert "Ende muss eine Uhrzeit nach dem Beginn" in env.messenger.texts[-1]
+    assert "Ende muss nach dem Beginn liegen" in env.messenger.texts[-1]
     await env.say("12:15", message_id=93)
     assert (await env.event(1)).end_time == "12:15"
 
@@ -442,3 +444,73 @@ async def test_confirmed_waits_without_google(env: Env) -> None:
     await sync.run()
     assert len([t for t in env.messenger.texts if "nicht eingerichtet" in t]) == 1
     assert (await env.event(1)).status == "confirmed"
+
+
+# --- multi-day events and target calendars -------------------------------------------------------
+
+
+async def test_date_range_and_end_inputs(env: Env) -> None:
+    await env.analysed(ai_event(title="Urlaub", day=1, month=2, start_time=None))
+    await env.tap("da", 1)
+    await env.say("1.2.–7.2.", message_id=91)
+    event = await env.event(1)
+    assert (event.date, event.end_date) == ("2027-02-01", "2027-02-07")
+    assert (
+        "Mo 01.02.2027 – So 07.02.2027 · ganztägig (7 Tage)" in env.shown(await env.card_of(1)).text
+    )
+
+    await env.tap("da", 1)  # a new first day keeps the length
+    await env.say("8.2.", message_id=92)
+    event = await env.event(1)
+    assert (event.date, event.end_date) == ("2027-02-08", "2027-02-14")
+
+    await env.tap("en", 1)
+    await env.say("10.2.", message_id=93)
+    assert (await env.event(1)).end_date == "2027-02-10"
+    await env.tap("en", 1)
+    await env.say("10.2. 17:00", message_id=94)
+    assert "Erst eine Uhrzeit setzen" in env.messenger.texts[-1]
+    await env.say("-", message_id=95)
+    assert (await env.event(1)).end_date is None
+
+
+async def test_timed_multi_day_end(env: Env) -> None:
+    await env.analysed(ai_event(title="Messe", day=1, month=2, start_time="09:00"))
+    await env.tap("en", 1)
+    await env.say("3.2. 17:00", message_id=91)
+    event = await env.event(1)
+    assert (event.end_date, event.end_time) == ("2027-02-03", "17:00")
+    assert "Mo 01.02.2027 09:00 – Mi 03.02.2027 17:00" in env.shown(await env.card_of(1)).text
+
+    await env.tap("tm", 1)  # an earlier end time is fine on a later day
+    await env.say("18:00", message_id=92)
+    event = await env.event(1)
+    assert (event.start_time, event.end_time, event.end_date) == ("18:00", "17:00", "2027-02-03")
+
+
+async def test_quick_correction_with_a_date_range(env: Env) -> None:
+    await env.analysed(COMPLETE)
+    await env.say("#T1 28.12.-3.1.")
+    event = await env.event(1)
+    assert (event.date, event.end_date) == ("2026-12-28", "2027-01-03")
+    assert env.llm.calls == 1  # only the analysis, no correction call
+
+
+async def test_ai_correction_sets_last_day_and_calendar(env: Env) -> None:
+    env.dispatcher.ctx.settings.calendar.calendars = {"Privat": "primary", "Familie": "fam@g"}
+    await env.analysed(COMPLETE)
+    env.llm.respond = answer(  # type: ignore[assignment]
+        correction({"ref": 1, "end_date": "2027-01-16", "calendar": "familie"})
+    )
+    await env.say("#T1 bis Samstag, in den Familienkalender")
+    event = await env.event(1)
+    assert (event.end_date, event.calendar_id) == ("2027-01-16", "fam@g")
+    request = env.llm.generated[-1]
+    assert '"kalender": ["Privat", "Familie"]' in request.parts[0].text  # type: ignore[union-attr]
+
+    env.llm.respond = answer(  # type: ignore[assignment]
+        correction({"ref": 1, "end_date": "2027-01-14", "calendar": "Büro"})
+    )
+    await env.say("#T1 doch nur ein Tag, Büro")
+    event = await env.event(1)
+    assert (event.end_date, event.calendar_id) == (None, "fam@g")  # unknown calendar ignored

@@ -6,13 +6,14 @@ from __future__ import annotations
 import asyncio
 import json
 import queue
+import re
 import stat
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 import pytest
@@ -42,6 +43,7 @@ from tests.test_calendar_resolve import event as ai_event
 from tests.test_calendar_review import COMPLETE, Env, labels
 
 API = "/calendar/v3/calendars/primary/events"
+API_RE = re.compile(r"^/calendar/v3/calendars/([^/]+)/events(?:/([^/]+))?$")
 
 
 @dataclass
@@ -54,6 +56,8 @@ class FakeGoogle:
     fail_insert: list[int] = field(default_factory=list)  # statuses for the next inserts
     refresh_error: str | None = None
     issued: int = 0
+    calendars: list[str] = field(default_factory=list)  # calendar of each API call
+    foreign: set[str] = field(default_factory=set)  # calendars the user does not own (403)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -74,6 +78,14 @@ class FakeGoogle:
         self.requests.append((request.method, path))
         if request.headers.get("Authorization", "").split()[-1] != f"at-{self.issued}":
             return httpx.Response(401, json={"error": {"code": 401}})
+        match = API_RE.match(path)
+        if match is None:
+            return httpx.Response(404)
+        calendar = unquote(match[1])
+        if calendar in self.foreign:
+            return httpx.Response(403, json={"error": {"errors": [{"reason": "forbidden"}]}})
+        self.calendars.append(calendar)
+        path = API if match[2] is None else f"{API}/{match[2]}"
         if request.method == "POST" and path == API:
             if self.fail_insert:
                 status = self.fail_insert.pop(0)
@@ -536,3 +548,89 @@ def test_check_config_shows_google(tmp_path: Path, capsys: pytest.CaptureFixture
     )
     assert main(["--config", str(config), "check-config"]) == 0
     assert "Google Kalender: nicht angemeldet" in capsys.readouterr().out
+
+
+# --- multi-day events and target calendars -------------------------------------------------------
+
+FAMILY = "family123@group.calendar.google.com"
+
+
+def test_body_multi_day_all_day_and_timed(tmp_path: Path) -> None:
+    settings = google_settings(tmp_path)
+    body = event_body(
+        draft(start_time=None, date="2027-02-01", end_date="2027-02-07"), "sbx1234", settings
+    )
+    assert body["start"] == {"date": "2027-02-01"} and body["end"] == {"date": "2027-02-08"}
+
+    body = event_body(
+        draft(date="2027-02-01", end_date="2027-02-03", start_time="09:00", end_time="17:00"),
+        "sbx1234",
+        settings,
+    )
+    assert body["start"]["dateTime"] == "2027-02-01T09:00:00"
+    assert body["end"]["dateTime"] == "2027-02-03T17:00:00"
+
+    # several days, no end time: the default duration on the last day
+    body = event_body(
+        draft(date="2027-02-01", end_date="2027-02-03", start_time="09:00"), "sbx1234", settings
+    )
+    assert body["end"]["dateTime"] == "2027-02-03T10:00:00"
+
+
+async def test_multi_day_event_from_the_ai_into_google(senv: SyncEnv) -> None:
+    await senv.analysed(
+        ai_event(title="Skifreizeit", day=1, month=2, start_time=None, end_day=6, end_month=2)
+    )
+    event = await senv.event(1)
+    assert (event.date, event.end_date) == ("2027-02-01", "2027-02-06")
+    card = senv.shown(await senv.card_of(1))
+    assert "Mo 01.02.2027 – Sa 06.02.2027 · ganztägig (6 Tage)" in card.text
+    await senv.tap("ok", 1)
+    body = senv.google.events[(await senv.event(1)).google_event_id or ""]
+    assert body["end"] == {"date": "2027-02-07"}
+
+
+async def test_target_calendar_is_chosen_on_the_card_and_kept_for_undo(senv: SyncEnv) -> None:
+    senv.dispatcher.ctx.settings.calendar.calendars = {"Privat": "primary", "Familie": FAMILY}
+    await senv.analysed(COMPLETE)
+    card = senv.shown(await senv.card_of(1))
+    assert "📒 Privat" in card.text and "📒 Privat ⇄" in labels(card.keyboard)
+    assert await senv.tap("cal", 1) == "📒 Familie"
+    assert (await senv.event(1)).calendar_id == FAMILY
+    assert "📒 Familie" in senv.shown(await senv.card_of(1)).text
+    assert await senv.tap("cal", 1) == "📒 Privat"  # cycles
+    await senv.tap("cal", 1)
+
+    await senv.tap("ok", 1)
+    assert senv.google.calendars[-1] == FAMILY
+    senv.dispatcher.ctx.settings.calendar.calendars = {}  # config changed meanwhile
+    assert await senv.tap("un", 1) == "↩️ Aus dem Kalender entfernt."
+    assert senv.google.calendars[-1] == FAMILY
+
+
+async def test_default_calendar_is_fixed_before_the_first_attempt(senv: SyncEnv) -> None:
+    await senv.analysed(COMPLETE)
+    card = senv.shown(await senv.card_of(1))
+    assert "📒" not in card.text and not any("📒" in t for t in labels(card.keyboard))
+    await senv.tap("ok", 1)
+    assert (await senv.event(1)).calendar_id == "primary"
+
+
+async def test_calendar_not_owned_is_rejected(senv: SyncEnv) -> None:
+    senv.google.foreign.add(FAMILY)
+    senv.dispatcher.ctx.settings.calendar.calendars = {"Familie": FAMILY}
+    await senv.analysed(COMPLETE)
+    await senv.tap("cal", 1)  # Standard → Familie
+    await senv.tap("ok", 1)
+    event = await senv.event(1)
+    assert event.status == "sync_failed" and event.calendar_id == FAMILY
+
+
+def test_calendar_settings_are_validated() -> None:
+    settings = CalendarSettings(calendars={" Familie  Groß ": f" {FAMILY} "})
+    assert settings.calendars == {"Familie Groß": FAMILY}
+    assert settings.choices() == [("Standard", "primary"), ("Familie Groß", FAMILY)]
+    assert settings.name_of(None) == "Standard" and settings.name_of("x") is None
+    for bad in ({"": "primary"}, {"A": " "}, {"A": "primary", "a": "x"}, {"x" * 25: "primary"}):
+        with pytest.raises(ValueError):
+            CalendarSettings(calendars=bad)

@@ -224,3 +224,85 @@ def parse_time_input(text: str) -> TimeInput | None:
 def is_clear(text: str) -> bool:
     """The user wants to empty an optional field ("-", "keine", "löschen")."""
     return _clean(text) in CLEAR_WORDS
+
+
+# --- multi-day events ----------------------------------------------------------------------------
+
+MAX_SPAN = timedelta(days=183)  # longer is almost always a typo ("5.2.–1.2.")
+_RANGE_SEPARATOR = re.compile(r"\s*(?:–|—|\bbis\b|-)\s*")
+_DAY_ONLY = re.compile(r"^(\d{1,2})\.?$")
+_TRAILING_CLOCK = re.compile(r"^(.*?\S)\s+(?:um\s+)?(\d{1,2}(?:[:.]\d{2})?\s*(?:uhr|h)?)$")
+
+
+@dataclass(frozen=True)
+class DateRange:
+    start: date
+    end: date | None = None  # last day; None = a single day
+
+
+def parse_end_date(text: str, start: date) -> date | None:
+    """An end day relative to the start: ``7.2.`` is the next 7.2. on or after the start."""
+    return parse_date(text, start)
+
+
+def parse_date_range(text: str, today: date) -> DateRange | None:
+    """``12.3.`` (one day) or ``1.2.–7.2.``, ``1.–7.2.``, ``1.2. bis 7.2.2027``,
+    ``vom 1.2. bis 7.2.`` (several days). ``None`` if not understood, the end lies before the
+    start or more than half a year after it."""
+    single = parse_date(text, today)
+    if single is not None:
+        return DateRange(single)
+    value = _clean(text)
+    for prefix in ("vom ", "von "):
+        value = value.removeprefix(prefix)
+    for match in _RANGE_SEPARATOR.finditer(value):
+        left, right = value[: match.start()].strip(), value[match.end() :].strip()
+        if not left or not right:
+            continue
+        end_hint = parse_date(right, today)
+        if end_hint is None:
+            continue
+        day_only = _DAY_ONLY.match(left)
+        if day_only is not None:  # "1.–7.2.": the month (and year) of the end
+            start = safe_date(end_hint.year, end_hint.month, int(day_only[1]))
+            if start is not None and start > end_hint:
+                start = safe_date(*_month_before(end_hint), int(day_only[1]))
+        else:
+            start = parse_date(left, today)
+        if start is None:
+            continue
+        end = parse_end_date(right, start)
+        if end is None or end - start > MAX_SPAN:
+            continue
+        return DateRange(start, end if end > start else None)
+    return None
+
+
+def _month_before(day: date) -> tuple[int, int]:
+    return (day.year, day.month - 1) if day.month > 1 else (day.year - 1, 12)
+
+
+@dataclass(frozen=True)
+class EndInput:
+    clear: bool = False  # "-": back to one day and the default duration
+    day: date | None = None
+    clock: str | None = None
+
+
+def parse_end_input(text: str, start: date) -> EndInput | None:
+    """Review input for "⏱ Ende": ``16:00``, ``7.2.``, ``3.2. 17:00``, ``-``."""
+    if is_clear(text):
+        return EndInput(clear=True)
+    value = _clean(text).removeprefix("bis ")
+    clock = parse_clock(value)
+    if clock is not None:
+        return EndInput(clock=clock)
+    day = parse_end_date(value, start)
+    if day is not None:
+        return EndInput(day=day)
+    m = _TRAILING_CLOCK.match(value)
+    if m is not None:
+        day, clock = parse_end_date(m[1].rstrip(","), start), parse_clock(m[2])
+        if day is not None and clock is not None:
+            return EndInput(day=day, clock=clock)
+    return None

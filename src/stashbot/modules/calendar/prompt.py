@@ -33,6 +33,10 @@ Regeln:
 - day/month/year als Zahlen, year nur wenn das Jahr dasteht. Relative Angaben ("nächsten
   Dienstag", "morgen", "in 2 Wochen") NICHT ausrechnen, sondern wörtlich in relative.
 - start_time/end_time als "HH:MM" (24 h). Keine Uhrzeit = null (dann ganztägig).
+- Mehrtägige Termine (Ferien, Urlaub, Klassenfahrt, Messe "3.–5. Mai"): day/month/year = erster
+  Tag, end_day/end_month/end_year = letzter Tag (end_month immer mit angeben, end_year nur wenn
+  das Jahr dasteht); end_time gilt dann für den letzten Tag. Eintägig: end_day/end_month/
+  end_year = null.
 - title: kurz auf Deutsch (max. 80 Zeichen), z. B. "Zahnarzt Dr. Weber", "Elternabend 3b".
   Die Notiz des Nutzers ist ein guter Titel-Hinweis ("Zahnarzt").
 - Nennt die Notiz des Nutzers ein Datum oder eine Uhrzeit, gilt sie vor dem Dokument.
@@ -68,6 +72,9 @@ EVENT_JSON_SCHEMA: dict[str, Any] = {
         ),
         "start_time": _nullable({"type": "string", "description": "HH:MM"}),
         "end_time": _nullable({"type": "string", "description": "HH:MM"}),
+        "end_day": _nullable({"type": "integer", "description": "last day if multi-day"}),
+        "end_month": _nullable({"type": "integer", "description": "1-12, with end_day"}),
+        "end_year": _nullable({"type": "integer", "description": "only if printed"}),
         "location": _nullable({"type": "string"}),
         "notes": _nullable({"type": "string"}),
         "marked": {"type": "boolean"},
@@ -88,6 +95,9 @@ EVENT_JSON_SCHEMA: dict[str, Any] = {
         "relative",
         "start_time",
         "end_time",
+        "end_day",
+        "end_month",
+        "end_year",
         "location",
         "notes",
         "marked",

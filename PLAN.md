@@ -1044,7 +1044,8 @@ umgesetzt 2026-12-10, Überblick in §13), IMAP-Quelle (`docs/plans/email-intake
 Off-site-Backup mit restic (Google Cloud Storage, externe Platte) und Backup-Überwachung in
 Telegram (`docs/plans/offsite-backup.md`, umgesetzt 2026-12-13), Kalenderdateien (`.ics`) ohne
 KI (`docs/plans/ics-import.md`, umgesetzt 2026-12-13), Sprachnachrichten als Eingang
-(`docs/plans/voice-intake.md`, umgesetzt 2026-12-13).
+(`docs/plans/voice-intake.md`, umgesetzt 2026-12-13), mehrtägige Termine und Zielkalender
+(`docs/plans/multi-day-calendars.md`, umgesetzt 2026-12-13).
 
 **Später (nur vorbereitet):**
 `notes` und `bookmarks`, wiederkehrende Buchungen (`recurring_rules` → `projected`), Konten und

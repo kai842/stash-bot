@@ -95,15 +95,23 @@ def test_all_day_and_multi_day() -> None:
     d, _ = one(
         ics(ev("SUMMARY:Urlaub", "DTSTART;VALUE=DATE:20270201", "DTEND;VALUE=DATE:20270208"))
     )
-    assert (d.date, d.start_time) == ("2027-02-01", None)
-    assert d.warning == "Mehrtägig bis 07.02.2027 – nur der erste Tag."
+    assert (d.date, d.end_date, d.start_time, d.warning) == ("2027-02-01", "2027-02-07", None, None)
 
     d, _ = one(ics(ev("SUMMARY:Messe", "DTSTART:20270201T090000", "DTEND:20270203T170000")))
-    assert (d.start_time, d.end_time) == ("09:00", None)
-    assert d.warning == "Mehrtägig bis 03.02.2027 – nur der erste Tag."
+    assert (d.date, d.end_date, d.start_time, d.end_time, d.warning) == (
+        "2027-02-01",
+        "2027-02-03",
+        "09:00",
+        "17:00",
+        None,
+    )
 
     d, _ = one(ics(ev("SUMMARY:Party", "DTSTART:20270201T200000", "DTEND:20270202T000000")))
-    assert (d.start_time, d.end_time, d.warning) == ("20:00", None, None)  # until midnight
+    assert (d.end_date, d.start_time, d.end_time, d.warning) == (None, "20:00", None, None)
+
+    d, _ = one(ics(ev("SUMMARY:Jahr", "DTSTART;VALUE=DATE:20270101", "DTEND;VALUE=DATE:20280101")))
+    assert d.end_date is None
+    assert d.warning == "Geht bis 31.12.2027 – nur der erste Tag übernommen."
 
 
 def test_recurring_event_takes_the_next_occurrence() -> None:
