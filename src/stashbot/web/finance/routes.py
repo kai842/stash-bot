@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import calendar
 import csv
 import io
 import logging
+import os
 import re
+import tempfile
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from starlette.background import BackgroundTask
 from starlette.datastructures import FormData, UploadFile
 from starlette.responses import FileResponse, Response
 
@@ -25,11 +30,13 @@ from stashbot.modules.finance.repo import CategoryNameError, clean_category_name
 from stashbot.web.app import CsrfForm, WebState, render, require_session, state
 from stashbot.web.charts import category_rows, meter, month_label, monthly_bars
 from stashbot.web.finance.data import (
+    ANY_TAX,
     CategoryRow,
     Filters,
     shift_month,
     valid_month,
 )
+from stashbot.web.finance.tax_export import ExportFile, ExportResult, build_tax_zip
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +81,7 @@ def _filters(params: Any) -> Filters:
         type=params.get("type") if params.get("type") in ("expense", "income") else None,
         category_id=_int(params.get("category")),
         has_file=params.get("has_file") == "1",
+        tax=str(params.get("tax", ""))[:40] or None,
     )
 
 
@@ -143,6 +151,8 @@ async def transactions(request: Request, page: int = 0) -> HTMLResponse:
         filters=filters,
         query=_query(filters),
         categories=await web.finance.categories(),
+        tax_tags=web.settings.finance.tax_tags,
+        any_tax=ANY_TAX,
         msg=MESSAGES.get(str(request.query_params.get("msg", ""))),
         type_labels=TYPE_LABELS,
     )
@@ -174,8 +184,17 @@ def _query(filters: Filters) -> str:
         "type": filters.type or "",
         "category": filters.category_id if filters.category_id is not None else "",
         "has_file": "1" if filters.has_file else "",
+        "tax": filters.tax or "",
     }
     return urlencode({k: v for k, v in params.items() if v != ""})
+
+
+def _tax_choices(web: WebState, current: str | None) -> list[str]:
+    """Configured tax marks, plus a mark of the transaction that is no longer configured."""
+    tags = list(web.settings.finance.tax_tags)
+    if current and current not in tags:
+        tags.append(current)
+    return tags
 
 
 async def _form_context(web: WebState, tx: Any, values: dict[str, Any]) -> dict[str, Any]:
@@ -183,6 +202,7 @@ async def _form_context(web: WebState, tx: Any, values: dict[str, Any]) -> dict[
         "active": "transactions",
         "tx": tx,
         "values": values,
+        "tax_tags": _tax_choices(web, tx.tax_tag if tx else None),
         "categories": await web.finance.categories(include_archived=False),
         "attachments": await web.finance.attachments(tx.id) if tx else [],
         "currency": web.finance.currency,
@@ -200,11 +220,12 @@ def _values_from_tx(tx: Any) -> dict[str, Any]:
         "category_id": tx.category_id,
         "notes": tx.notes or "",
         "ai_notes": tx.ai_notes or "",
+        "tax_tag": tx.tax_tag or "",
     }
 
 
 async def _parse_tx_form(
-    web: WebState, form: FormData
+    web: WebState, form: FormData, current_tax: str | None = None
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     """Returns ``(db values, raw form values for redisplay, errors)``."""
     raw = {
@@ -219,6 +240,7 @@ async def _parse_tx_form(
             "category_id",
             "notes",
             "ai_notes",
+            "tax_tag",
         )
     }
     errors: dict[str, str] = {}
@@ -256,6 +278,10 @@ async def _parse_tx_form(
     values["category_id"] = category_id
     values["notes"] = raw["notes"][:2000] or None
     values["ai_notes"] = raw["ai_notes"][:2000] or None
+    tax_tag = raw["tax_tag"] or None
+    if tax_tag is not None and tax_tag not in _tax_choices(web, current_tax):
+        errors["tax_tag"] = "Steuer-Markierung gibt es nicht."
+    values["tax_tag"] = tax_tag
     return values, raw, errors
 
 
@@ -292,6 +318,7 @@ async def new_transaction(request: Request) -> HTMLResponse:
         "category_id": None,
         "notes": "",
         "ai_notes": "",
+        "tax_tag": "",
     }
     return render(
         request,
@@ -344,7 +371,7 @@ async def update_transaction(request: Request, tx_id: int, form: CsrfForm) -> Re
     tx = await web.finance.transaction(tx_id)
     if tx is None:
         return render(request, "error.html", status_code=404, message="Buchung nicht gefunden.")
-    values, raw, errors = await _parse_tx_form(web, form)
+    values, raw, errors = await _parse_tx_form(web, form, tx.tax_tag)
     if errors:
         return render(
             request,
@@ -601,4 +628,85 @@ async def export_csv(request: Request) -> Response:
             "Content-Disposition": f'attachment; filename="stashbot-{span}.csv"',
             "Cache-Control": "no-store",
         },
+    )
+
+
+# --- tax export ------------------------------------------------------------------------------
+
+MIN_YEAR, MAX_YEAR = 2000, 2100
+
+
+@router.get("/tax", response_class=HTMLResponse)
+async def tax_page(request: Request) -> HTMLResponse:
+    web = state(request)
+    years = await web.finance.tax_years()
+    today = _local_today(web)
+    year = _int(request.query_params.get("year")) or (years[0] if years else today.year)
+    if not MIN_YEAR <= year <= MAX_YEAR:
+        year = today.year
+    choices = sorted(set(years) | {today.year, year}, reverse=True)
+    summary = await web.finance.tax_summary(year)
+    return render(
+        request,
+        "finance/tax.html",
+        active="tax",
+        year=year,
+        years=choices,
+        summary=summary,
+        total_count=sum(s.count for s in summary),
+        total_expense=sum(s.expense for s in summary),
+        total_income=sum(s.income for s in summary),
+        without_file=sum(s.without_file for s in summary),
+        foreign=sum(s.foreign for s in summary),
+        currency=web.finance.currency,
+        any_tax=ANY_TAX,
+        tax_tags=web.settings.finance.tax_tags,
+    )
+
+
+def _write_tax_zip(
+    tmp_dir: Path, year: int, rows: list[Any], files: dict[int, list[ExportFile]]
+) -> tuple[Path, ExportResult]:
+    """Write the ZIP to a private temporary file (removed after sending, or on failure)."""
+    tmp_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(prefix="tax-export-", suffix=".zip", dir=tmp_dir)
+    os.close(handle)
+    target = Path(name)
+    try:
+        return target, build_tax_zip(target, year, rows, lambda tx_id: files.get(tx_id, []))
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+@router.get("/tax/{year}.zip", response_model=None)
+async def tax_zip(request: Request, year: int) -> Response:
+    web = state(request)
+    if not MIN_YEAR <= year <= MAX_YEAR:
+        return render(request, "error.html", status_code=404, message="Ungültiges Jahr.")
+    rows = await web.finance.tax_transactions(year)
+    files: dict[int, list[ExportFile]] = {}
+    for tx in rows:
+        for attachment in await web.finance.attachments(tx.id):
+            try:
+                path = web.files.resolve(attachment["file_path"])
+            except UnsafePathError:
+                continue
+            files.setdefault(tx.id, []).append(ExportFile(path, attachment["mime"]))
+    target, result = await asyncio.to_thread(
+        _write_tax_zip, web.settings.storage.tmp_dir, year, rows, files
+    )
+    log.info(
+        "Web: Steuer-Export %d (%d Buchungen, %d Dateien, %d fehlen)",
+        year,
+        result.transactions,
+        result.files,
+        result.missing,
+    )
+    return FileResponse(
+        target,
+        media_type="application/zip",
+        filename=f"stashbot-steuer-{year}.zip",
+        headers={"Cache-Control": "private, no-store"},
+        background=BackgroundTask(target.unlink, missing_ok=True),
     )

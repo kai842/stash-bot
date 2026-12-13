@@ -13,6 +13,9 @@ cs     set category (arg: category id)
 sc     create the suggested (unknown) category and assign it
 n      new category (asks for the name)
 k      toggle "keep receipt"
+s      show the tax-mark picker
+st     set the tax mark (arg: index in finance.tax_tags)
+sx     remove the tax mark
 img    send the receipt file
 re     analyse again
 d      discard – asks for confirmation
@@ -120,6 +123,8 @@ def render_text(
         and receipt.suggested_category.casefold() != category.name.casefold()
     ):
         lines.append(f"💡 KI hätte „{html.escape(receipt.suggested_category)}“ gewählt")
+    if receipt.tax_tag:
+        lines.append(f"🧾 Steuer: {html.escape(receipt.tax_tag)}")
     if receipt.caption_text:
         lines.append(f"<i>„{html.escape(truncate(receipt.caption_text, CAPTION_PREVIEW))}“</i>")
     if receipt.ai_notes:
@@ -164,7 +169,11 @@ def card_keyboard(receipt: Receipt, category: Category | None, *, keep_file: boo
             Button("💰 → Einnahme" if not is_income else "💸 → Ausgabe", cb(PREFIX, "t", rid)),
         ],
     ]
-    category_row = [Button("🏷️ Kategorie", cb(PREFIX, "c", rid, 0))]
+    tax = ("✅ " if receipt.tax_tag else "") + "🧾 Steuer"
+    category_row = [
+        Button("🏷️ Kategorie", cb(PREFIX, "c", rid, 0)),
+        Button(tax, cb(PREFIX, "s", rid)),
+    ]
     if needs_new_category(receipt, category):
         name = truncate(receipt.suggested_category or "", 20)
         category_row.insert(0, Button(f"➕ „{name}“ anlegen", cb(PREFIX, "sc", rid)))
@@ -207,6 +216,26 @@ def category_keyboard(receipt: Receipt, categories: Sequence[Category], page: in
     return rows
 
 
+def tax_keyboard(receipt: Receipt, tags: Sequence[str]) -> Keyboard:
+    """Pick a tax mark (two per row); the current one is ticked."""
+    rid = receipt.id
+    rows: list[list[Button]] = []
+    row: list[Button] = []
+    for index, tag in enumerate(tags):
+        mark = "✅ " if receipt.tax_tag == tag else ""
+        row.append(Button(f"{mark}{truncate(tag, 24)}", cb(PREFIX, "st", rid, index)))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    last = [Button("↩️ Zurück", cb(PREFIX, "v", rid))]
+    if receipt.tax_tag:
+        last.insert(0, Button("✖️ Keine Steuer", cb(PREFIX, "sx", rid)))
+    rows.append(last)
+    return rows
+
+
 def discard_keyboard(receipt: Receipt) -> Keyboard:
     return [
         [
@@ -227,7 +256,8 @@ def header_text(count: int, missing: int, failed: int, in_analysis: int) -> str:
         lines.append(" · ".join(extra))
     lines.append(
         "Korrigieren: auf eine Karte antworten oder z. B. "
-        "<code>#2 Betrag 12,50, Kategorie Freizeit</code> schreiben."
+        "<code>#2 Betrag 12,50, Kategorie Freizeit</code> oder "
+        "<code>#2 Steuer Handwerker</code> schreiben."
     )
     if in_analysis:
         lines.append(f"⏳ {in_analysis} Beleg(e) noch in Analyse – sie kommen später.")

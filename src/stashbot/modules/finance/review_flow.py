@@ -14,13 +14,14 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from stashbot.ai.client import LLMUnavailableError
+from stashbot.config import FinanceSettings
 from stashbot.core.intake import IntakeItem
 from stashbot.core.messenger import Keyboard
 from stashbot.core.mime import extension_for
 from stashbot.core.module import CallbackEvent
 from stashbot.core.money import AmountError, decimal_to_cents, format_cents, parse_amount
 from stashbot.modules.finance import review_cards
-from stashbot.modules.finance.analysis.correction import ReceiptPatch, draft
+from stashbot.modules.finance.analysis.correction import NO_TAX, ReceiptPatch, draft
 from stashbot.modules.finance.analysis.service import AnalysisError
 from stashbot.modules.finance.ledger import AmountMissingError, NotReviewableError
 from stashbot.modules.finance.models import REVIEWABLE, AppliesTo, PossibleDuplicate, Receipt
@@ -51,6 +52,10 @@ NOT_UNDERSTOOD = (
     "⚠️ Das habe ich nicht verstanden – bitte anders formulieren oder die Buttons nutzen."
 )
 _AMOUNT_WORD_RE = re.compile(r"^(?:betrag|preis|kosten|summe)\s*[:=]?\s*", re.IGNORECASE)
+_TAX_RE = re.compile(r"^steuer\s*[:=]?\s*(.+?)\s*$", re.IGNORECASE)
+_NO_TAX_RE = re.compile(
+    r"^(?:keine\s+steuer|steuer\s*[:=]?\s*(?:keine|nein|-|weg))$", re.IGNORECASE
+)
 
 STATUS_ANSWERS = {
     "confirmed": "Schon gebucht.",
@@ -71,6 +76,10 @@ class ReviewFlow:
     @property
     def _ctx(self) -> Any:
         return self._m.ctx
+
+    @property
+    def _tax_tags(self) -> list[str]:
+        return list(self._ctx.settings.finance.tax_tags)
 
     # --- rendering -----------------------------------------------------------------------------
 
@@ -96,6 +105,8 @@ class ReviewFlow:
         if view == "categories":
             categories = await repo.categories(tx_type=receipt.type)
             return text, review_cards.category_keyboard(receipt, categories, page)
+        if view == "tax":
+            return text, review_cards.tax_keyboard(receipt, self._tax_tags)
         return text, review_cards.card_keyboard(receipt, category, keep_file=keep)
 
     async def _duplicates(
@@ -299,6 +310,23 @@ class ReviewFlow:
                     receipt.id, keep_file_override=int(not receipt.keep_file(category))
                 )
                 changed = True
+            case "s":
+                view = {"view": "tax"}
+            case "st":
+                tags = self._tax_tags
+                index = event.data.int_arg(1)
+                if not 0 <= index < len(tags):
+                    answer = "Markierung gibt es nicht (mehr)."
+                    view = {"view": "tax"}
+                else:
+                    await repo.update_receipt(receipt.id, tax_tag=tags[index])
+                    log.info("Finance: Beleg %d steuerlich markiert", receipt.id)
+                    answer = f"🧾 {tags[index]} – Beleg wird behalten."
+                    changed = True
+            case "sx":
+                await repo.update_receipt(receipt.id, tax_tag=None)
+                answer = "Steuer-Markierung entfernt."
+                changed = True
             case "re":
                 await messenger.answer_callback(event.callback_id, "🔁 Analysiere neu …")
                 await self._reanalyse(receipt, event)
@@ -494,7 +522,7 @@ class ReviewFlow:
         text = item.text or ""
         instruction = strip_refs(text) if leading_refs(text) else text.strip()
 
-        patches = self._quick_patch(usable, instruction)
+        patches = self._quick_patch(usable, instruction, self._ctx.settings.finance)
         if patches is None:
             patches = await self._ai_patches(item, usable, text)
             if patches is None:
@@ -526,16 +554,24 @@ class ReviewFlow:
         return receipt.review_number or receipt.id
 
     @staticmethod
-    def _quick_patch(receipts: Sequence[Receipt], instruction: str) -> list[ReceiptPatch] | None:
-        """ "#2 12,50" / "Betrag 12,50 €" needs no AI call."""
+    def _quick_patch(
+        receipts: Sequence[Receipt], instruction: str, finance: FinanceSettings
+    ) -> list[ReceiptPatch] | None:
+        """ "#2 12,50" / "Betrag 12,50 €" / "Steuer Handwerker" need no AI call."""
         if len(receipts) != 1:
             return None
+        ref = ReviewFlow._ref(receipts[0])
+        if _NO_TAX_RE.match(instruction.strip()):
+            return [ReceiptPatch(ref=ref, tax_tag=NO_TAX)]
+        if match := _TAX_RE.match(instruction.strip()):
+            tag = finance.tax_tag(match[1])
+            return [ReceiptPatch(ref=ref, tax_tag=tag)] if tag else None
         try:
             cents, currency = parse_amount(_AMOUNT_WORD_RE.sub("", instruction))
         except AmountError:
             return None
         amount = f"{cents // 100}.{cents % 100:02d}"
-        return [ReceiptPatch(ref=ReviewFlow._ref(receipts[0]), amount=amount, currency=currency)]
+        return [ReceiptPatch(ref=ref, amount=amount, currency=currency)]
 
     async def _ai_patches(
         self, item: IntakeItem, receipts: Sequence[Receipt], text: str
@@ -546,7 +582,7 @@ class ReviewFlow:
         categories = [c.name for c in await repo.categories()]
         try:
             result = await self._m.analysis.correct(
-                drafts, categories, text, [r.id for r in receipts]
+                drafts, categories, text, [r.id for r in receipts], tax_tags=self._tax_tags
             )
         except LLMUnavailableError:
             await messenger.send_text(item.chat_id, NO_AI, reply_to=item.reply_target)
@@ -624,6 +660,16 @@ class ReviewFlow:
         if patch.keep_file is not None:
             updates["keep_file_override"] = int(patch.keep_file)
             labels.append("Beleg behalten" if patch.keep_file else "Beleg nicht behalten")
+        if patch.tax_tag is not None:
+            if patch.tax_tag == NO_TAX:
+                if receipt.tax_tag is not None:
+                    updates["tax_tag"] = None
+                    labels.append("Steuer-Markierung entfernt")
+            elif (
+                tag := self._ctx.settings.finance.tax_tag(patch.tax_tag)
+            ) is not None and tag != receipt.tax_tag:
+                updates["tax_tag"] = tag
+                labels.append(f"Steuer: {tag}")
         if updates:
             await repo.update_receipt(receipt.id, **updates)
             log.info("Finance: Korrektur an Beleg %d (%d Felder)", receipt.id, len(updates))

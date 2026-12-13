@@ -57,6 +57,7 @@ RECEIPT_UPDATABLE = frozenset(
         "review_round_id",
         "review_number",
         "transaction_id",
+        "tax_tag",
     }
 )
 
@@ -138,6 +139,7 @@ def _receipt(row: aiosqlite.Row) -> Receipt:
         transaction_id=row["transaction_id"],
         source_label=row["source_label"],
         audio=bool(row["audio"]),
+        tax_tag=row["tax_tag"],
     )
 
 

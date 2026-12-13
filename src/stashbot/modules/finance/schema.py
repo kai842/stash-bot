@@ -270,4 +270,14 @@ CREATE INDEX ix_ai_batch_jobs_module ON ai_batch_jobs(module, mode, state);
         "voice messages: kind stays 'document', this flag marks the audio",
         "ALTER TABLE receipts ADD COLUMN audio INTEGER NOT NULL DEFAULT 0;",
     ),
+    Migration(
+        "finance",
+        7,
+        "tax marks on receipts and transactions (yearly ZIP export)",
+        """
+ALTER TABLE receipts ADD COLUMN tax_tag TEXT;
+ALTER TABLE transactions ADD COLUMN tax_tag TEXT;
+CREATE INDEX ix_tx_tax ON transactions(tax_tag, transaction_date) WHERE tax_tag IS NOT NULL;
+""",
+    ),
 )

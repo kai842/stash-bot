@@ -1,7 +1,7 @@
 {% for tx in rows %}
 <a class="tx" href="/transactions/{{ tx.id }}">
   <span class="tx-main">
-    <span class="tx-title">{{ tx.short_title }}{% if tx.files %} <span title="Beleg vorhanden">📎</span>{% endif %}</span>
+    <span class="tx-title">{{ tx.short_title }}{% if tx.files %} <span title="Beleg vorhanden">📎</span>{% endif %}{% if tx.tax_tag %} <span title="Steuer: {{ tx.tax_tag }}">🧾</span>{% endif %}</span>
     <span class="tx-meta">{{ tx.transaction_date | de_date }}{% if tx.merchant_or_party %} · {{ tx.merchant_or_party }}{% endif %}{% if tx.category_label %} · {{ tx.category_label }}{% endif %}</span>
   </span>
   <span class="tx-amount {{ tx.type }}">{{ '−' if tx.type == 'expense' else '+' }}{{ tx.amount_cents | money(tx.currency) }}</span>

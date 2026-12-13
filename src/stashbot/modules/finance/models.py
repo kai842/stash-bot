@@ -97,6 +97,7 @@ class Receipt:
     transaction_id: int | None
     source_label: str | None = None  # e-mail: "<subject> · <sender>"
     audio: bool = False  # voice message (kind "document", the file is audio)
+    tax_tag: str | None = None  # e.g. "Handwerker" (finance.tax_tags); keeps the file
 
     @property
     def is_open(self) -> bool:
@@ -109,11 +110,14 @@ class Receipt:
     def keep_file(self, category: Category | None) -> bool:
         """Manual override wins, otherwise the category decides (default: delete).
 
-        A voice message is no proof of payment: kept only if the user says so."""
+        A voice message is no proof of payment: kept only if the user says so. A tax mark keeps
+        the file – the yearly export needs it."""
         if self.keep_file_override is not None:
             return self.keep_file_override
         if self.audio:
             return False
+        if self.tax_tag:
+            return True
         return bool(category and category.keep_file)
 
 

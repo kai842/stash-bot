@@ -90,6 +90,7 @@ async def test_upgrade_of_a_production_database(tmp_path: Path, clock: FrozenClo
             ("finance", 4),
             ("finance", 5),
             ("finance", 6),
+            ("finance", 7),
             ("calendar", 1),
             ("calendar", 2),
             ("ai", 1),

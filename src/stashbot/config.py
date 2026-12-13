@@ -138,12 +138,50 @@ class VaultSettings(BaseModel):
     web_max_upload_mb: int = Field(default=50, ge=1, le=200)
 
 
+MAX_TAX_TAGS = 12
+MAX_TAX_TAG = 24
+
+
+def _default_tax_tags() -> list[str]:
+    return [
+        "Werbungskosten",
+        "Handwerker",
+        "Haushaltsnahe DL",
+        "Krankheitskosten",
+        "Spende",
+        "Sonderausgaben",
+        "Sonstiges",
+    ]
+
+
 class FinanceSettings(BaseModel):
     default_currency: str = "EUR"
     analysis_time: time = time(6, 0)
     review_time: time = time(9, 0)
     maintenance_time: time = time(3, 30)
     max_analysis_attempts: int = Field(default=3, ge=1, le=10)
+    # Tax marks for the review card (🧾) and the yearly ZIP export (docs/plans/tax-export.md).
+    tax_tags: list[str] = Field(default_factory=_default_tax_tags)
+
+    @field_validator("tax_tags")
+    @classmethod
+    def _tax_tags(cls, value: list[str]) -> list[str]:
+        tags: list[str] = []
+        for raw in value:
+            tag = " ".join(raw.split())
+            if not 1 <= len(tag) <= MAX_TAX_TAG:
+                raise ValueError(f"Steuer-Markierung {raw!r}: 1–{MAX_TAX_TAG} Zeichen")
+            if tag.casefold() in (t.casefold() for t in tags):
+                raise ValueError(f"Steuer-Markierung {tag!r} doppelt")
+            tags.append(tag)
+        if not 1 <= len(tags) <= MAX_TAX_TAGS:
+            raise ValueError(f"finance.tax_tags: 1–{MAX_TAX_TAGS} Einträge")
+        return tags
+
+    def tax_tag(self, text: str) -> str | None:
+        """The configured tag matching ``text`` (case-insensitive), else None."""
+        wanted = " ".join(text.split()).casefold()
+        return next((t for t in self.tax_tags if t.casefold() == wanted), None)
 
     @field_validator("default_currency")
     @classmethod

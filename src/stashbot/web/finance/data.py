@@ -56,6 +56,20 @@ class TxRow:
     category_label: str | None
     source: str
     files: int
+    tax_tag: str | None = None
+
+
+@dataclass(frozen=True)
+class TaxSummary:
+    tag: str
+    count: int
+    expense: int  # default currency only, like the dashboard
+    income: int
+    foreign: int  # transactions in other currencies (not summed)
+    without_file: int
+
+
+ANY_TAX = "*"  # Filters.tax: any tax mark
 
 
 @dataclass(frozen=True)
@@ -66,6 +80,7 @@ class Filters:
     type: str | None = None
     category_id: int | None = None
     has_file: bool = False
+    tax: str | None = None  # a tax mark, ANY_TAX for all marked, None = no filter
 
 
 @dataclass(frozen=True)
@@ -117,6 +132,7 @@ def _tx(row: aiosqlite.Row) -> TxRow:
         category_label=row["category_label"],
         source=row["source"],
         files=row["files"],
+        tax_tag=row["tax_tag"],
     )
 
 
@@ -211,6 +227,11 @@ class FinanceData:
         if filters.category_id is not None:
             where.append("t.category_id = ?")
             params.append(filters.category_id)
+        if filters.tax == ANY_TAX:
+            where.append("t.tax_tag IS NOT NULL")
+        elif filters.tax:
+            where.append("t.tax_tag = ?")
+            params.append(filters.tax)
         if filters.has_file:
             where.append(
                 "EXISTS (SELECT 1 FROM attachments a WHERE a.transaction_id = t.id"
@@ -267,8 +288,9 @@ class FinanceData:
             "notes",
             "ai_notes",
             "category_id",
+            "tax_tag",
         ]
-        data = [values[c] for c in columns]
+        data = [values.get(c) for c in columns]
         if tx_id is None:
             account = await self.db.fetch_value(
                 "SELECT id FROM accounts WHERE is_default = 1 ORDER BY id LIMIT 1"
@@ -318,6 +340,39 @@ class FinanceData:
             except UnsafePathError:
                 continue
         return removed
+
+    # --- tax export ----------------------------------------------------------------------------
+
+    async def tax_years(self) -> list[int]:
+        rows = await self.db.fetch_all(
+            "SELECT DISTINCT CAST(substr(transaction_date, 1, 4) AS INTEGER) y FROM transactions"
+            " WHERE tax_tag IS NOT NULL ORDER BY y DESC"
+        )
+        return [int(r["y"]) for r in rows]
+
+    async def tax_summary(self, year: int) -> list[TaxSummary]:
+        rows = await self.db.fetch_all(
+            "SELECT t.tax_tag tag, COUNT(*) n,"
+            " COALESCE(SUM(CASE WHEN t.type='expense' AND t.currency=? THEN t.amount_cents END),"
+            " 0) exp,"
+            " COALESCE(SUM(CASE WHEN t.type='income' AND t.currency=? THEN t.amount_cents END),"
+            " 0) inc,"
+            " SUM(t.currency != ?) foreign_n,"
+            " SUM(NOT EXISTS (SELECT 1 FROM attachments a WHERE a.transaction_id = t.id"
+            " AND a.storage != 'deleted' AND a.file_path IS NOT NULL)) bare"
+            " FROM transactions t WHERE t.tax_tag IS NOT NULL"
+            " AND substr(t.transaction_date, 1, 4) = ? GROUP BY t.tax_tag ORDER BY t.tax_tag",
+            (self.currency, self.currency, self.currency, f"{year:04d}"),
+        )
+        return [
+            TaxSummary(r["tag"], r["n"], r["exp"], r["inc"], r["foreign_n"] or 0, r["bare"] or 0)
+            for r in rows
+        ]
+
+    async def tax_transactions(self, year: int) -> list[TxRow]:
+        return await self.all_transactions(
+            Filters(date_from=f"{year:04d}-01-01", date_to=f"{year:04d}-12-31", tax=ANY_TAX)
+        )
 
     # --- categories ----------------------------------------------------------------------------
 

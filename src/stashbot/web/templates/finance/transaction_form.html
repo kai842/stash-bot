@@ -47,6 +47,15 @@
     </select>
     {{ err("category_id") }}
   </label>
+  <label>Steuer
+    <select name="tax_tag">
+      <option value="">– nicht steuerlich relevant –</option>
+      {% for t in tax_tags %}
+      <option value="{{ t }}" {% if values.tax_tag == t %}selected{% endif %}>🧾 {{ t }}</option>
+      {% endfor %}
+    </select>
+    {{ err("tax_tag") }}
+  </label>
   <label>Notizen
     <textarea name="notes" rows="3" maxlength="2000">{{ values.notes }}</textarea>
   </label>

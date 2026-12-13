@@ -327,11 +327,13 @@ class AnalysisService:
         categories: list[str],
         instruction: str,
         receipt_ids: Sequence[int],
+        *,
+        tax_tags: list[str] | None = None,
     ) -> CorrectionResult:
         """One synchronous call: drafts + instruction → validated patches (no file sent)."""
         client = self.client()
         today = self._clock.now().astimezone(self._settings.storage.tz).date()
-        request = correction_request(drafts, categories, instruction, today)
+        request = correction_request(drafts, categories, instruction, today, tax_tags)
         response = await client.generate(self.model, request)
         await self._usage.record(
             "correction",

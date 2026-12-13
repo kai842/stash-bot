@@ -22,10 +22,17 @@
     <option value="{{ c.id }}" {% if filters.category_id == c.id %}selected{% endif %}>{{ c.label }}{% if c.archived %} (archiviert){% endif %}</option>
     {% endfor %}
   </select>
+  <select name="tax" aria-label="Steuer">
+    <option value="">Steuer: alle</option>
+    <option value="{{ any_tax }}" {% if filters.tax == any_tax %}selected{% endif %}>🧾 nur markierte</option>
+    {% for t in tax_tags %}
+    <option value="{{ t }}" {% if filters.tax == t %}selected{% endif %}>🧾 {{ t }}</option>
+    {% endfor %}
+  </select>
   <label class="check"><input type="checkbox" name="has_file" value="1" {% if filters.has_file %}checked{% endif %}> mit Beleg</label>
   <noscript><button type="submit">Filtern</button></noscript>
 </form>
-<p class="actions"><a href="/export.csv?{{ query }}">⬇️ Auswahl als CSV</a></p>
+<p class="actions"><a href="/export.csv?{{ query }}">⬇️ Auswahl als CSV</a> · <a href="/tax">🧾 Steuer-Export</a></p>
 <div id="tx-list" class="tx-list">
   {% include "finance/_rows.html" %}
 </div>

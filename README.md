@@ -24,7 +24,7 @@ er legt sie ab.
 - **E-Mail-Eingang (optional):** Rechnungen an ein eigenes Bot-Postfach weiterleiten. Jede Mail
   erscheint in Telegram als „📧 Betreff – wohin damit?“ und läuft danach genau wie ein Foto.
   Der Bot liest nur dieses Postfach, schickt nie Mails und legt Mails nie im Vault ab.
-- **Web-App (PWA):** Übersicht, Buchungen, Kategorien, CSV-Export, Kosten, dazu der Vault mit
+- **Web-App (PWA):** Übersicht, Buchungen, Kategorien, CSV-Export, Steuer-Export (ZIP), Kosten, dazu der Vault mit
   Galerie. Sie ist nur in deinem Tailnet erreichbar (`tailscale serve`).
 
 Architektur, Datenmodell und Sicherheitskonzept stehen in [PLAN.md](PLAN.md), die harten Regeln
@@ -322,6 +322,13 @@ Gibt es schon eine Buchung oder einen offenen Beleg mit gleichem Betrag in einem
 höchstens 3 Tagen, warnt die Karte mit **⚠️ Mögliches Duplikat** (z. B. Bon fotografiert und
 später die Rechnung per Mail). Gebucht wird trotzdem nur, was du bestätigst.
 
+**Steuer:** „🧾 Steuer“ auf der Karte markiert den Beleg für die Steuererklärung
+(Werbungskosten, Handwerker, Haushaltsnahe DL, Krankheitskosten, Spende, Sonderausgaben,
+Sonstiges – einstellbar über `finance.tax_tags`). Ohne Knopf: `#2 Steuer Handwerker`,
+`#2 keine Steuer` (ohne KI) oder frei „die Brille ist für die Steuer“. Ein markierter Beleg
+wird **immer archiviert**, auch wenn die Kategorie ihn sonst löschen würde (außer du schaltest
+📌 Behalten bewusst aus). In der Web-App sammelt die Seite **Steuer** alles pro Jahr.
+
 Korrekturen kannst du auch als **Antwort** auf die Karte schreiben, z. B. „das war 12,90 und
 Kategorie Drogerie“, oder mit Nummer: „#3 Betrag 4,50“. Ohne Betrag wird nichts gebucht.
 Solche Antworten und `#n`-Korrekturen kommen ohne Rückfrage an – außer im Private-Modus, dann
@@ -514,6 +521,11 @@ höchstens 20 Mails pro Abruf. Mail-Inhalte stehen nie im Log, nur interne Numme
 - **Übersicht:** Monatssaldo, 12-Monats-Verlauf, Ausgaben nach Kategorie
 - **Buchungen:** Suche, Filter, Bearbeiten, Belege ansehen, manuell anlegen, CSV-Export (Excel/
   LibreOffice, deutsches Format)
+- **Steuer:** pro Jahr Summen je Markierung, Hinweis auf markierte Buchungen ohne Beleg und
+  **⬇️ ZIP-Download** mit `Übersicht.csv` und allen Belegen, sortiert nach Markierung und benannt
+  als `2026-03-14_Baumarkt_89,90.pdf`. Markieren geht auch im Buchungsformular; die Liste
+  filtert nach „🧾 nur markierte“. Das ZIP enthält Belege im Klartext – nicht in Cloud-Ordner
+  legen, die du nicht kontrollierst.
 - **Kategorien** und **Status** (Warteschlange, Termine und Google-Verbindung, Batches, Kosten
   nach Modul, geplante Jobs)
 - **Vault:** Entsperren mit der Vault-Passphrase. Er sperrt sich nach 5 Minuten ohne Aktivität

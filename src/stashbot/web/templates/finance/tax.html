@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Steuer {{ year }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Steuer {{ year }}</h1>
+  <form method="get" action="/tax">
+    <select name="year" aria-label="Jahr" onchange="this.form.submit()">
+      {% for y in years %}<option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit">Anzeigen</button></noscript>
+  </form>
+</div>
+<section class="card">
+  {% if summary %}
+  <table class="num-table">
+    <thead><tr><th>Markierung</th><th>Buchungen</th><th>Ausgaben</th><th>Einnahmen</th><th>ohne Beleg</th></tr></thead>
+    <tbody>
+    {% for s in summary %}
+      <tr>
+        <td><a href="/transactions?tax={{ s.tag | urlencode }}&amp;from={{ year }}-01-01&amp;to={{ year }}-12-31">🧾 {{ s.tag }}</a></td>
+        <td>{{ s.count }}</td>
+        <td>{{ s.expense | money(currency) }}</td>
+        <td>{{ s.income | money(currency) }}</td>
+        <td>{% if s.without_file %}⚠️ {{ s.without_file }}{% else %}–{% endif %}</td>
+      </tr>
+    {% endfor %}
+      <tr><th>Summe</th><th>{{ total_count }}</th><th>{{ total_expense | money(currency) }}</th><th>{{ total_income | money(currency) }}</th><th>{{ without_file or "–" }}</th></tr>
+    </tbody>
+  </table>
+  {% if foreign %}<p class="hint">{{ foreign }} Buchung(en) in anderer Währung sind nicht in den Summen enthalten, aber im Export.</p>{% endif %}
+  {% if without_file %}<p class="hint">⚠️ {{ without_file }} Buchung(en) ohne Beleg – in der <a href="/transactions?tax={{ any_tax | urlencode }}&amp;from={{ year }}-01-01&amp;to={{ year }}-12-31">Liste</a> öffnen und einen Beleg hochladen.</p>{% endif %}
+  <p class="actions"><a class="button primary" href="/tax/{{ year }}.zip">⬇️ ZIP für {{ year }} (Übersicht + Belege)</a></p>
+  {% else %}
+  <p class="empty">Keine Buchungen mit Steuer-Markierung in {{ year }}.</p>
+  {% endif %}
+  <p class="hint">Markieren: in Telegram auf der Review-Karte „🧾 Steuer“ oder <code>#2 Steuer Handwerker</code>, in der Web-App im Buchungsformular. Markierte Belege werden immer aufbewahrt. Markierungen: {{ tax_tags | join(", ") }} (<code>finance.tax_tags</code>).</p>
+</section>
+{% endblock %}

@@ -110,8 +110,9 @@ class Ledger:
             cursor = await conn.execute(
                 "INSERT INTO transactions (type, amount_cents, currency, original_amount_minor,"
                 " original_currency, transaction_date, merchant_or_party, short_title, notes,"
-                " ai_notes, category_id, account_id, source, source_receipt_id, created_at,"
-                " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " ai_notes, category_id, account_id, source, source_receipt_id, tax_tag,"
+                " created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     receipt.type,
                     receipt.amount_cents,
@@ -127,6 +128,7 @@ class Ledger:
                     account,
                     receipt.source,
                     receipt.id,
+                    receipt.tax_tag,
                     now,
                     now,
                 ),
