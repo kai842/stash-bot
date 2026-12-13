@@ -62,6 +62,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "verify", help="Backup-Ordner prüfen (Datenbanken, Belege, Vault-Blobs; ohne Passphrase)"
     )
     verify.add_argument("path", help="Ordner, z. B. /var/backups/stashbot/latest")
+    heartbeat = sub.add_parser("heartbeat", help="Totmannschalter (externer Ping)")
+    heartbeat_sub = heartbeat.add_subparsers(dest="heartbeat_command", required=True)
+    heartbeat_sub.add_parser("test", help="einen Ping sofort senden")
     return parser
 
 
@@ -144,6 +147,9 @@ def _cmd_check_config(settings: Settings) -> int:
         )
     else:
         print("  Backup-Monitor: aus")
+    from stashbot.heartbeat import status_text as heartbeat_status
+
+    print(f"  Totmannschalter: {heartbeat_status(settings)}")
     if not settings.web.allowed_origins:
         print(
             "  Hinweis:       web.allowed_origins ist leer – hinter `tailscale serve` die "
@@ -215,6 +221,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_email(settings, args)
         case "web":
             return _cmd_web(settings)
+        case "heartbeat":
+            from stashbot.heartbeat import send_test_ping
+
+            return asyncio.run(send_test_ping(settings))
     return 2  # pragma: no cover – argparse enforces a known command
 
 

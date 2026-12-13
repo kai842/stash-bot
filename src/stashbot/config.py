@@ -355,6 +355,26 @@ class BackupSettings(BaseModel):
         return allowed_chat_ids[0] if allowed_chat_ids else None
 
 
+class HeartbeatSettings(BaseModel):
+    """Dead man's switch (docs/plans/heartbeat.md): ping URL of an external check, e.g.
+    https://hc-ping.com/<uuid>. Empty = off. The URL is a secret (whoever has it can fake pings)."""
+
+    url: SecretStr | None = None
+    interval_minutes: int = Field(default=15, ge=1, le=24 * 60)
+
+    _normalize = field_validator("url", mode="before")(_empty_to_none)
+
+    @field_validator("url")
+    @classmethod
+    def _https(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            url = value.get_secret_value().strip()
+            if not url.startswith("https://") or len(url) < 12 or any(c.isspace() for c in url):
+                raise ValueError("heartbeat.url muss eine https://-Adresse sein")
+            value = SecretStr(url)
+        return value
+
+
 class LoggingSettings(BaseModel):
     level: LogLevel = "INFO"
 
@@ -383,6 +403,7 @@ class Settings(BaseSettings):
     ai: AISettings = Field(default_factory=AISettings)
     web: WebSettings = Field(default_factory=WebSettings)
     backup: BackupSettings = Field(default_factory=BackupSettings)
+    heartbeat: HeartbeatSettings = Field(default_factory=HeartbeatSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
 
     @classmethod
@@ -409,6 +430,7 @@ class Settings(BaseSettings):
             self.web.password_hash,
             self.calendar.client_secret,
             self.email.password,
+            self.heartbeat.url,
         )
         return [s.get_secret_value() for s in candidates if s is not None]
 

@@ -151,6 +151,13 @@ backup.expected = ["local"]
 # backup.target_max_age_hours = { usb = 336 }
 # backup.notify_chat_id = 0           # 0 = erste Chat-ID aus telegram.allowed_chat_ids
 
+# ── Totmannschalter ─────────────────────────────────────────────────────────────────────
+# Der Bot pingt alle interval_minutes eine externe Adresse (z. B. healthchecks.io, README 9.6),
+# ohne Inhalte. Bleibt der Ping aus (Server aus, hängt, kein Netz), warnt der Dienst dich.
+# Die Ping-Adresse ist ein Secret (wer sie kennt, kann Pings vortäuschen). Leer = aus.
+heartbeat.url = ""
+heartbeat.interval_minutes = 15
+
 # ── Logging ─────────────────────────────────────────────────────────────────────────────
 logging.level = "INFO"
 

@@ -35,6 +35,7 @@ from stashbot.core.module import CallbackEvent, CommandEvent, JobSpec, ModuleCon
 from stashbot.core.paths import ensure_data_dirs
 from stashbot.core.registry import build_modules, core_db_migrations
 from stashbot.core.scheduler import JobRunner, JobRunStore
+from stashbot.heartbeat import Heartbeat
 from stashbot.sources.email.attachment import DESCRIPTOR_TYPE as EMAIL_DESCRIPTOR
 from stashbot.sources.email.attachment import email_restorer
 from stashbot.sources.email.poller import EmailPoller, build_poller
@@ -92,6 +93,7 @@ class BotRuntime:
         self.bot_messages: BotMessageStore | None = None
         self.email: EmailPoller | None = None
         self.backup: BackupMonitor | None = None
+        self.heartbeat = Heartbeat(settings)
 
     # --- lifecycle -----------------------------------------------------------------------------
 
@@ -256,6 +258,7 @@ class BotRuntime:
         runner = JobRunner(JobRunStore(self.db, self.clock), self.clock, tz)
         specs = self.dispatcher.jobs() + (self.email.jobs() if self.email is not None else [])
         specs += self.backup.jobs() if self.backup is not None else []
+        specs += self.heartbeat.jobs()
 
         def callback_for(spec: JobSpec) -> Any:
             async def _run(_: JobCallback) -> None:

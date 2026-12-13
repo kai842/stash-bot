@@ -867,6 +867,39 @@ Zeigt `vault list` deine Einträge, lässt sich auch der Vault des Stands öffne
 
 ---
 
+### 9.6 Totmannschalter
+
+Die Backup-Überwachung läuft auf diesem Server – ist er aus, hängt er oder fehlt das Netz,
+meldet sich niemand. Dafür pingt der Bot alle 15 Minuten eine externe Adresse. Bleibt der Ping
+aus, schreibt dir der externe Dienst. Der Ping ist leer: Der Dienst erfährt nur die IP-Adresse
+und die Uhrzeit, nichts über deine Daten.
+
+Einrichten mit [healthchecks.io](https://healthchecks.io) (kostenlos bis 20 Checks):
+
+1. Konto anlegen, **Add Check**, Name z. B. „StashBot“.
+2. **Schedule** auf *Simple*: **Period 15 minutes**, **Grace Time 30 minutes** (überbrückt
+   Neustarts und Updates).
+3. Unter **Integrations** zusätzlich **Telegram** verbinden (dem Bot von healthchecks.io
+   folgen) – E-Mail ist schon aktiv. Telegram allein reicht nicht, falls Telegram selbst
+   ausfällt; die Mail bleibt als zweiter Weg.
+4. Die **Ping-URL** (`https://hc-ping.com/…`) kopieren und in die `config.toml`:
+
+   ```toml
+   heartbeat.url = "https://hc-ping.com/…"
+   ```
+
+5. Übernehmen und testen:
+
+   ```bash
+   sudo bash deploy/update.sh --config
+   sudo stashbot-admin heartbeat test      # Check muss danach „up“ zeigen
+   ```
+
+Die Ping-URL ist ein Secret: Wer sie kennt, kann Pings vortäuschen. Sie steht nur in der
+`config.toml` und wird im Log ausgeblendet. Fehlschläge loggt der Bot einmal (nur Status-Code
+bzw. Fehlerart), bis es wieder klappt. Zum Ausprobieren `sudo systemctl stop stashbot-bot`:
+nach Period + Grace (45 Minuten) kommt die Warnung, nach dem Start die Entwarnung.
+
 ## 10. Grenzen des Vaults
 
 Der Vault schützt deine Dateien **auf dem Server**: Wer die Platte, ein Backup oder die

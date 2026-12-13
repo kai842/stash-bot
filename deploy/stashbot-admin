@@ -5,6 +5,7 @@
 #   sudo stashbot-admin check-config
 #   sudo stashbot-admin vault list | verify | check | passwd | recover | delete <id> | export …
 #   sudo stashbot-admin backup verify /var/backups/stashbot/latest
+#   sudo stashbot-admin heartbeat test
 #   sudo stashbot-admin hash-password
 #   sudo stashbot-admin calendar auth | test | status
 #   sudo stashbot-admin email test
