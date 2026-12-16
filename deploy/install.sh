@@ -13,7 +13,8 @@ APP_DIR=/opt/stashbot
 SVC_USER=stashbot
 BACKUP_DIR=/var/backups/stashbot
 UNITS=(stashbot-bot.service stashbot-web.service stashbot-backup.service stashbot-backup.timer
-       stashbot-offsite.service stashbot-restore-test.service stashbot-restore-test.timer)
+       stashbot-offsite.service stashbot-restore-test.service stashbot-restore-test.timer
+       net-watchdog.service net-watchdog.timer)
 
 die() { echo "FEHLER: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
@@ -131,7 +132,7 @@ for unit in "${UNITS[@]}"; do
 done
 systemctl daemon-reload
 systemctl enable --now stashbot-bot.service stashbot-web.service stashbot-backup.timer \
-    stashbot-restore-test.timer
+    stashbot-restore-test.timer net-watchdog.timer
 sleep 8
 for unit in stashbot-bot stashbot-web; do
     systemctl is-active --quiet "$unit" || die "Dienst $unit laeuft nicht – journalctl -u $unit"

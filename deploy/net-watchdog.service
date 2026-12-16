@@ -1,0 +1,14 @@
+# Network watchdog (started by net-watchdog.timer). Server-wide, not only StashBot.
+# Install: see README "Netz-Watchdog". Log: journalctl -u net-watchdog
+
+[Unit]
+Description=Network watchdog (DNS check, escalating repair)
+After=network.target
+
+[Service]
+Type=oneshot
+# Runs as root: it restarts systemd-resolved/NetworkManager/tailscaled and may reboot.
+ExecStart=/usr/bin/bash /opt/stashbot/deploy/net-watchdog.sh
+StateDirectory=net-watchdog
+Environment=STATE_DIR=/var/lib/net-watchdog
+TimeoutStartSec=3min

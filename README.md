@@ -203,6 +203,7 @@ Danach schreibst du dem Bot `/start`.
 | `stashbot-web.service` | Web-App auf `127.0.0.1:8470` |
 | `stashbot-backup.timer` | tägliches Backup um 02:30 (siehe Abschnitt 9) |
 | `stashbot-offsite.service` | danach verschlüsselte Kopie mit restic nach Google Cloud Storage bzw. auf eine Platte (nur wenn eingerichtet) |
+| `net-watchdog.timer` | alle 5 min DNS-Prüfung, repariert das Netz bei Ausfall schrittweise (Abschnitt 9.7) |
 
 Beide Dienste laufen mit `ProtectSystem=strict` und dürfen nur in `/opt/stashbot/data` schreiben.
 Weitere Härtung: kein Swap (`MemorySwapMax=0`), keine Core-Dumps (`LimitCORE=0`), keine
@@ -912,6 +913,30 @@ Die Ping-URL ist ein Secret: Wer sie kennt, kann Pings vortäuschen. Sie steht n
 bzw. Fehlerart), bis es wieder klappt. Zum Ausprobieren `sudo systemctl stop stashbot-bot`:
 nach Period + Grace (45 Minuten) kommt die Warnung, nach dem Start die Entwarnung.
 
+### 9.7 Netz-Watchdog
+
+Fällt die Namensauflösung des Servers aus, bleibt der Bot zwar am Leben, erreicht Telegram aber
+nicht mehr. Das gilt für alle Dienste auf dem Server. Typischer Auslöser: Die Fritzbox bekommt ein
+neues IPv6-Präfix, und der Server fragt weiter den DNS-Server unter der alten Adresse.
+`net-watchdog.timer` prüft deshalb alle 5 Minuten per `getent`, ob `api.telegram.org` und zwei
+Ausweich-Namen auflösbar sind. Bei Fehlern repariert er schrittweise:
+
+| Fehlversuche in Folge | Aktion |
+|---|---|
+| 1 (~5 min) | Diagnose ins Log, DNS-Cache leeren, `systemd-resolved` neu starten |
+| 2 (~10 min) | Netzwerkgerät trennen und neu verbinden (neues DHCP und neue IPv6-Router-Ankündigung, also auch ein neues Präfix) |
+| 3 (~15 min) | NetworkManager und tailscaled neu starten |
+| 6 (~30 min) | Server neu starten, höchstens alle 6 Stunden und erst nach 1 Stunde Laufzeit |
+
+Ist der Internetanschluss selbst weg, kann der Watchdog nichts reparieren. Dann bleibt es bei
+einem Reboot alle 6 Stunden. Der Watchdog läuft als root und wird von `install.sh` und `update.sh`
+mit installiert.
+
+```bash
+journalctl -u net-watchdog            # Fehlversuche, Diagnose, Aktionen
+systemctl list-timers net-watchdog    # nächste Prüfung
+```
+
 ## 10. Grenzen des Vaults
 
 Der Vault schützt deine Dateien **auf dem Server**: Wer die Platte, ein Backup oder die
@@ -986,6 +1011,7 @@ Die Logs enthalten keine Inhalte, keine Secrets und beim Vault nur Item-IDs.
 | Mails kommen nicht an | `sudo stashbot-admin email test`. „Anmeldung abgelehnt“ → App-Passwort neu erstellen und eintragen. `check-config` zeigt fehlende Werte |
 | Jede Mail wird abgelehnt: „Absender nicht erlaubt“ | Deine Adresse fehlt in `email.allowed_senders`. Bei automatischer Weiterleitung außerhalb von Gmail: von Hand weiterleiten oder die Adresse des Absenders eintragen |
 | Jede Mail wird abgelehnt: „Authentifizierung fehlt“ | `email.trusted_authserv_id` passt nicht zum Anbieter; `email test` zeigt den richtigen Wert |
+| Bot stundenlang offline, Log voller `Name or service not known` | DNS des Servers ausgefallen. `journalctl -u net-watchdog` zeigt Diagnose und Reparaturversuche (Abschnitt 9.7) |
 | Passphrase vergessen | `sudo stashbot-admin vault recover` mit dem Recovery-Key |
 
 ---
